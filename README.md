@@ -171,6 +171,7 @@ busybox telnet 192.168.6.11            # log in to rfsoc (not necessary, Raspber
 # Start-up commands for FPGA and Raspberry PI 
 regrw.py udp://10.0.15.11 0x08000018=0x6a777787 0x08000048=0x5154 0x08000050=0xf25af2a5  0x09000018=0x67777701
 ncoconf.py udp://10.0.15.11 .DAC=896e6 .ADC=-896e6
+pktsrcsel.py udp://10.0.15.11 sproc=ENABLED    #enable the averaging timestream  
 busybox telnet 192.168.4.11 3021       # look at rfsoc in linux console
 ping 192.168.6.11                      # Check connection
 
