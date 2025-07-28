@@ -9,7 +9,6 @@ import qsghw.core.packetparser as packetparser
 import qsghw.core.interfaces as interfaces
 import time
 #from submm.instruments import hp83732a as hp
-
 #from submm.instruments import BNC845 as bnc
 #from submm.instruments import anritsu_mg3691a as an
 #from submm.instruments import weinchel8310 as weinchel
@@ -29,6 +28,7 @@ from scipy import signal
 from scipy import interpolate
 yeses = ['yes','y']
 import sys
+import re
 import rfnco as rfnco
 from matplotlib.animation import FuncAnimation
 from scipy import signal # Added by AnV on 01/19/2024 for downsampling data before saving it 
@@ -54,8 +54,10 @@ class readout(object):
         To debug software without connecting to RFSOC set connect_rfsoc = False
         '''
         #self.ctrl = "tcp://192.168.0.128"
-        self.mode = 'average'#'ttl'
+        self.mode = 'ttl' #'normal'
+        self.average = True
         #self.mode = 'ttl'
+        self.downsample = 16
         self.data_rate = 250000 # Changed by AnV 02/05/2024
         self.ctrl = "udp://10.0.15.11" 
         self.window_type = "roach2"
@@ -101,11 +103,12 @@ class readout(object):
         #self.data_dir = "/data2/20231130_CCAT_array_1_trimmed/"
         #self.data_dir = "/data2/20240125_CCAT_array_1_optical/"
         #self.data_dir = "/data2/20240228_NbTiN_blackbody_and_Al_MKIDs/measurements_at_250mK/"
-        self.data_dir = "/data/multitone_data/20250212_CCAT_led_map_280GHz_remake/"
+        #self.data_dir = "/data/multitone_data/20250611_CCAT_led_map_350GHz_test_array/"
         #self.data_dir = "/data2/20240521_Toltec_chip_polcal/"
         #self.data_dir = "/data2/20240815_EoRSpec_260GHz_array_1_LED_mapping/"
         #self.data_dir = "/data2/20241011_trimmed_CCAT_TiN_array_FTS/"
         #self.data_dir = "/data2/20240604_NbTiN_blackbody_at_10K/"
+        self.data_dir = "/data2/20250722_cryo_polcal_first_test/"
         self.data_dir = os.path.expanduser(self.data_dir)
         print(self.data_dir)
         if not os.path.exists(self.data_dir):
@@ -128,9 +131,17 @@ class readout(object):
             self.ctrlif.debug = [self.insane, self.show_access]
 
             self.lo = rfnco.rfnco("rfrtconfa",self.ctrlif,self.dataif,self.eids)
-            self.lo_freq = 896.0*10**6/2#814.00*10**6
+            self.lo_freq = 896.0*10**6;#/2#814.00*10**6
             #self.lo.set_frequency(self.lo_freq,fix_phase = False)
             # the other lo for doing sweeps
+
+            # initiate the lo
+            self.regrw('0x08000018','0x6a777787') #capcel and fesel muxsel outsel use eidtest.py to view names
+            self.regrw('0x08000048','0x5154')#extcel mixasel mixbsel mixasel mixbsel
+            self.regrw('0x08000050','0xf25af2a5') #
+            self.regrw('0x09000018','0x67777701')
+
+
             self.fset = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":fullset:", 'fset0')
             self.tonegen = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":tonegen:", 'fset0')
             
@@ -189,7 +200,7 @@ class readout(object):
             #print("circbuf packetsize = %5d   bufspace = %6d" % (self.circb.read_packetsize(), self.circb.read_bufspace()))
 
             self.set_frequencies(self.frequencies,self.amp)
-
+            #self.set_averages(16)
             # reset every frontend block, restart flow
             self.frontend.write_rstall(1)
             self.frontend.write_rstall(0)
@@ -206,8 +217,46 @@ class readout(object):
             print("wfplayer freq res = %10.6f kHz" % (self.wfplayer.get_tone_freq_res() / 1000))
             print("frontend freq res = %10.6f kHz" % (self.frontend.get_chan_freq_res() / 1000))
             print()
+            
 
 
+    def regrw(self,addr,data=None):
+        match = re.fullmatch("([^=\s]+)", addr)
+        assert match
+        
+        def report(op):
+            print("0x%08x %02s 0x%08x %10u" % (iaddr, op, idata, idata))
+            
+        if data == None:
+            iaddr = int(addr, 0)
+            idata = self.ctrlif.read_uint(iaddr)
+            report(" =")
+
+        else:
+            iaddr = int(addr, 0)
+            idata = int(data, 0)
+            report(":=")
+            self.ctrlif.write_uint(iaddr, idata)
+            
+    def set_averages(self,average):
+        self.downsample = average
+        # use powers of 2
+        #all registers in spreamproc
+        self.regrw('0x08e0002c','2') #presel
+        self.regrw('0x08e00024','0') #ibs
+        self.regrw('0x08e00028','0') #obs
+        self.regrw('0x08e00030','0') #pca start of averaging index 0 start counting
+        self.regrw('0x08e00034','1') #pcb start of adding
+        self.regrw('0x08e00038',str(average-1)) #pcc n-1 averageing
+        self.regrw('0x08e0003c',str(average)) #pcd average number
+        self.regrw('0x08e00040','0x00150014') # sela
+        self.regrw('0x08e00044','0x07150614') # selb
+        self.regrw('0x08e00048','0x07150614') # selc
+        self.regrw('0x08e0004c','0x37150614') # seld
+        self.regrw('0x08e00068','0x0001'+f'{self.merge:04x}') # pktdec, pktmerge
+        #self.regrw('0x03e00068','0x00010001') #find to always set merge to 1?
+        self.regrw('0x08e00058','0x0000000') # postshift used to divide i.e to average instead of sum 0xfcfc0000
+            
     def create_folder(self, folder_name = ""): # Added by AnV
         self.folder_name = folder_name; 
         if not os.path.exists(self.data_dir + self.folder_name):
@@ -250,18 +299,22 @@ class readout(object):
         self.phase = phase
 
         n_tones = len(frequencies)
-        if self.mode == 'ttl': # packets are twice as big
-            self.merge = 501//n_tones #how many samples in a packet
-        else:
-            self.merge = 1001//n_tones #how many samples in a packet   
+        #if self.mode == 'ttl': # packets are twice as big not true anymore
+        #    self.merge = 501//n_tones #how many samples in a packet
+        #else:
+        self.merge = 1001//n_tones #how many samples in a packet   
         print("merge = "+str(self.merge))
 
         #if self.mode == 'ttl':
             #self.frontend.change_output('None')# this correct?
             #self.backend.change_output('INPUT',self.merge,self.decimate) # maybe
         #else:
-        self.frontend.change_output(self.output, self.merge, self.decimate)
+        if self.merge == 1: #this happens if more than 500 tones run out of bandwidth for full speed stream
+            self.frontend.change_output('None', self.merge, self.decimate)
+        else:
+            self.frontend.change_output(self.output, self.merge, self.decimate)
         self.backend.change_output('None')
+        self.set_averages(self.downsample)
 
         self.real_freq_list = []
         self.wfplayer.del_tone(groupid = self.group)
@@ -483,9 +536,9 @@ class readout(object):
         stream_len = int(1024*8*stream_time*self.data_rate/self.merge)//(1024*8)*1024*8
         self.stream_frequencies = [freq + self.lo_freq for freq in self.real_freq_list]
         if self.mode == 'ttl':
-            self.stream_data, self.ttl_data  = self.get_data(stream_len,verbose = False,ttl = True)
-        elif self.mode == 'average':
-            self.stream_data, self.average_data = self.get_data(stream_len,verbose = False,average = True)
+            self.stream_data, self.ttl_data  = self.get_data(stream_len,verbose = False,ttl = True,average = self.average)
+        elif self.average:
+            self.stream_data, self.average_data = self.get_data(stream_len,verbose = False,average = self.average)
         else:
             self.stream_data = self.get_data(stream_len,verbose = False)
 
@@ -648,27 +701,30 @@ class readout(object):
         if verbose:
             print("raw data",sys.getsizeof(raw_data))
         #(headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
-        #    packetparser.findlongestcontinuous(raw_data, incr=512)
-        
-        (headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
-            packetparser.findlongestcontinuous(raw_data, incr=512, srcid = 142999584) # Added by AnV 02/01/2024
+            #packetparser.findlongestcontinuous(raw_data, incr=512)
+
+        if self.merge > 1:
+            (headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
+                packetparser.findlongestcontinuous(raw_data, incr=512, srcid = 142999584) # Added by AnV 02/01/2024
 
         
-        if verbose:
-            print(sys.getsizeof(headeroffsets),sys.getsizeof(payloadoffsets),sys.getsizeof(payloadlengths),sys.getsizeof(seqnos))
-        (consumed, alldata) = packetparser.parsemany(raw_data, headeroffsets[0], payloadoffsets, verbose = verbose)
-        if verbose:
-            print(sys.getsizeof(consumed),sys.getsizeof(alldata))
+            if verbose:
+                print(sys.getsizeof(headeroffsets),sys.getsizeof(payloadoffsets),sys.getsizeof(payloadlengths),sys.getsizeof(seqnos))
+            (consumed, alldata) = packetparser.parsemany(raw_data, headeroffsets[0], payloadoffsets, verbose = verbose)
+            if verbose:
+                print(sys.getsizeof(consumed),sys.getsizeof(alldata))
 
-        alldata_array = np.zeros(alldata.data.shape,dtype = 'complex')
-        alldata_array = alldata.data['i']+1j*alldata.data['q']
-        if average:
+            alldata_array = np.zeros(alldata.data.shape,dtype = 'complex')
+            alldata_array = alldata.data['i']+1j*alldata.data['q']
+        else:
+            average = True
+        if average and self.mode != 'ttl':
             (headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
                                 packetparser.findlongestcontinuous(raw_data, incr=512, srcid = 149422176) #
-            (avearge_consumed, average_alldata) = packetparser.parsemany(raw_data, headeroffsets[0], payloadoffsets, verbose = verbose)
+            (average_consumed, average_alldata) = packetparser.parsemany(raw_data, headeroffsets[0], payloadoffsets, verbose = verbose)
             average_alldata_array = np.zeros(average_alldata.data.shape,dtype = 'complex')
             average_alldata_array = average_alldata.data['i']+1j*average_alldata.data['q']
-            return alldata_array,average_alldata_array 
+            return average_alldata_array 
         if ttl:
             
             (headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
@@ -702,8 +758,10 @@ class readout(object):
             # Testing 
             #self.alldata_array = alldata_array
             #self.ttl_array = ttl_array
-            
-            return alldata_array, ttl_array
+            if average:
+                return average_alldata_array, ttl_array
+            else:
+                return alldata_array, ttl_array
         if verbose:
             print(sys.getsizeof(alldata_array))
         return alldata_array
@@ -977,14 +1035,14 @@ class readout(object):
             print(filenames)
         else:
             try:
-                filenames,self.attn_levels = data_io.read_filename_set(filename)
+                filenames,self.attn_levels = data_io.read_filename_set(input_filename_of_filenames)
             except:
-                print("could not read file: "+filename)
+                print("could not read file: "+input_filename_of_filenames)
                 if not os.path.exists(filename):
-                    print(filename+" does not seem to exist")
+                    print(input_filename_of_filenames+" does not seem to exist")
                     return
                 else:
-                    print("error with file "+filename)
+                    print("error with file "+input_filename_of_filenames)
                     return
         self.attn_levels = np.asarray(self.attn_levels,dtype = 'float')
         n_attn_levels = len(filenames)
