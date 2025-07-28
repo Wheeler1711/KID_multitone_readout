@@ -253,7 +253,7 @@ class readout(object):
         self.regrw('0x08e00044','0x07150614') # selb
         self.regrw('0x08e00048','0x07150614') # selc
         self.regrw('0x08e0004c','0x37150614') # seld
-        self.regrw('0x08e00068','0x0001'+f'{self.merge:04x}') # pktdec, pktmerge
+        self.regrw('0x08e00068','0x'+f'{self.merge:04x}'+'0001') # pktdec, pktmerge
         #self.regrw('0x03e00068','0x00010001') #find to always set merge to 1?
         self.regrw('0x08e00058','0x0000000') # postshift used to divide i.e to average instead of sum 0xfcfc0000
             
@@ -718,13 +718,16 @@ class readout(object):
             alldata_array = alldata.data['i']+1j*alldata.data['q']
         else:
             average = True
-        if average and self.mode != 'ttl':
+        if average:
             (headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
                                 packetparser.findlongestcontinuous(raw_data, incr=512, srcid = 149422176) #
             (average_consumed, average_alldata) = packetparser.parsemany(raw_data, headeroffsets[0], payloadoffsets, verbose = verbose)
+            if verbose:
+                print("the shape of average_alldata is ",average_alldata.shape)
             average_alldata_array = np.zeros(average_alldata.data.shape,dtype = 'complex')
             average_alldata_array = average_alldata.data['i']+1j*average_alldata.data['q']
-            return average_alldata_array 
+            if self.mode != 'ttl':
+                return average_alldata_array 
         if ttl:
             
             (headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
