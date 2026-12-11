@@ -159,7 +159,8 @@ class readout(object):
             self.regrw('0x09000018','0x67777701')
 
             #self.lo.set_frequency(self.lo_freq) #just added does this do this command
-            #ncoconf.py udp://10.0.15.11 .DAC=896e6 .ADC=-896e6
+            # equivalent of: ncoconf.py udp://10.0.15.11 .DAC=896e6 .ADC=-896e6
+            self.set_rf_ncos({"DAC": self.lo_freq, "ADC": -self.lo_freq})
 
 
             self.fset = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":fullset:", 'fset0')
@@ -239,6 +240,40 @@ class readout(object):
             print()
             
 
+
+    def set_rf_ncos(self, settings, verbose=True):
+        '''
+        Set the RF data converter NCOs, same as running ncoconf.py.
+        settings: dict of {oscillator name regex: frequency in Hz}
+        e.g. {"DAC": 896e6, "ADC": -896e6} is equivalent to
+        ncoconf.py udp://10.0.15.11 .DAC=896e6 .ADC=-896e6
+        '''
+        osclist = []
+        rfeids = fpgaiphelpers.filtereid(self.eids, ":rfrtconf:", index=None)
+        for i in range(len(rfeids)):
+            rtconf = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":rfrtconf:", index=i)
+            for osc in rtconf.lo:
+                if osc is None:
+                    continue
+                osclist.append((rtconf.entityid.path, osc.name, osc))
+
+        for argname, freq in settings.items():
+            matched = False
+            for path, name, osc in osclist:
+                if not re.search(argname, name):
+                    continue
+                matched = True
+                ref = osc.get_ref_freq()
+                requested = float(freq)
+                while ref / 2 <= requested: requested -= ref
+                while requested < -ref / 2: requested += ref
+                actual = osc.set_freq(requested)
+                while ref / 2 < actual: actual -= ref
+                if verbose:
+                    print("NCO %s.%s: %.9f Hz -> %.9f Hz (error %.6f mHz)"
+                          % (path, name, float(freq), actual, (requested - actual) * 1e3))
+            if not matched:
+                print("Warning: no RF NCO matching '%s' found" % argname)
 
     def regrw(self,addr,data=None):
         match = re.fullmatch("([^=\s]+)", addr)
