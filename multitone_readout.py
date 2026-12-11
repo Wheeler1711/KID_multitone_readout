@@ -58,7 +58,7 @@ class readout(object):
         self.average = True
         self.mode = 'normal'#'ttl'; #'ttl'; #'normal' 
         self.downsample = 256;  
-        self.data_rate = 250000 # Changed by AnV 02/05/2024
+        self.data_rate = 250000 # default only used when connect_rfsoc = False, otherwise calculated from firmware below
         self.ctrl = "udp://10.0.15.11" 
         self.window_type = "roach2"
         #self.window_type = "hft70-1024"
@@ -185,6 +185,9 @@ class readout(object):
             self.iqorder = self.wfplayer.iqorder = True if self.frontend.get_iqorder() else False
             print()
             print("samplerate = %8.3f MHz   iqorder = %d" % (self.samplerate/1e6, self.iqorder))
+            # per-channel output sample rate of the channelizer
+            self.data_rate = self.frontend.nsets*self.samplerate/self.frontend.windowlen/self.decimate
+            print("data rate = %.3f kHz" % (self.data_rate/1e3))
             print()
 
             (self.tonegen.samplerate, self.tonegen.iqorder) = (self.samplerate, self.iqorder)
@@ -339,6 +342,20 @@ class readout(object):
         #self.regrw('0x03e00068','0x00010001') #find to always set merge to 1?
         self.regrw('0x08e00058','0x0000000') # postshift used to divide i.e to average instead of sum 0xfcfc0000
             
+    def bytes_to_read(self, duration):
+        '''
+        Number of bytes to request from dataif.readall() to capture `duration` seconds of data.
+        Over UDP readall counts every packet as 8192 bytes, so this is really a packet count * 8192.
+        Packets that arrive:
+          raw stream (only when merge > 1, frontend output is 'None' otherwise): data_rate/merge per second
+          averaged sproc stream (pktmerge = merge): data_rate/downsample/merge per second
+        '''
+        packets_per_second = self.data_rate/self.downsample/self.merge # sproc averaged packets
+        if self.merge > 1:
+            packets_per_second += self.data_rate/self.merge # raw stream packets
+        n_packets = max(1, int(duration*packets_per_second))
+        return n_packets*1024*8
+
     def create_folder(self, folder_name = ""): # Added by AnV
         self.folder_name = folder_name; 
         if not os.path.exists(self.data_dir + self.folder_name):
@@ -452,7 +469,7 @@ class readout(object):
         if self.iq_sweep_data is not None:
             self.iq_sweep_data_old = self.iq_sweep_data
             self.iq_sweep_freqs_old = self.iq_sweep_freqs
-        to_read = int(1024*8*average_time*self.data_rate/self.merge)//(1024*8)*1024*8
+        to_read = self.bytes_to_read(average_time)
         #self.iq_sweep_freqs_lo = np.linspace(self.lo_freq-span/2+offset,self.lo_freq+span/2+offset,npts)
         self.iq_sweep_freqs_lo = np.linspace(-span/2+offset,span/2+offset,npts)
         self.iq_sweep_freqs = np.zeros((npts,len(self.real_freq_list)))
@@ -549,7 +566,7 @@ class readout(object):
             self.write_resonator_tones()
 
 
-    def vna_sweep(self,start,stop,resolution = 1*10**3,average_time = 0.001,min_tone_spacing = 2.5*10**6, plot=True, set_freqs=True):
+    def vna_sweep(self,start,stop,resolution = 1*10**3,average_time = 0.01,min_tone_spacing = 2.5*10**6, plot=True, set_freqs=True):
         '''
         Pretend we are vna for finding resonances
         currently limited to putting tone ~10MHz apart
@@ -575,7 +592,7 @@ class readout(object):
         #    self.vna_freqs = np.append(self.vna_freqs,self.real_freq_list[m]+iq_sweep_freqs)
 
         # 1 packet is 8k = 1024*8 each pa
-        to_read = int(1024*8*average_time*self.data_rate/self.merge)//(1024*8)*1024*8 
+        to_read = self.bytes_to_read(average_time)
         # at some point should turn this into an integration time
         print(to_read)
         iq_sweep_data = np.zeros((len(iq_sweep_freqs),len(self.real_freq_list)),dtype ='complex')
@@ -615,7 +632,7 @@ class readout(object):
     def get_stream_data(self,stream_time= 60):
         #self.lo.set_frequency(self.lo_freq) #make sure LO is back at nominal frequency
         time.sleep(0.1)
-        stream_len = int(1024*8*stream_time*self.data_rate/self.merge)//(1024*8)*1024*8
+        stream_len = self.bytes_to_read(stream_time)
         self.stream_frequencies = [freq + self.lo_freq for freq in self.real_freq_list]
         if self.mode == 'ttl':
             self.stream_data, self.ttl_data  = self.get_data(stream_len,verbose = False,ttl = True,average = self.average)
@@ -1295,7 +1312,7 @@ class readout(object):
         self.monitor_ax_all_df_over_f.set_ylabel('df/f')
         
 
-        stream_len = int(1024*8*average_time*self.data_rate/self.merge)//(1024*8)*1024*8
+        stream_len = self.bytes_to_read(average_time)
         alldata_array = self.get_data(stream_len,verbose = False)
         self.then = time.time()
         self.times = np.zeros(1)
