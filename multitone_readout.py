@@ -161,6 +161,8 @@ class readout(object):
             #self.lo.set_frequency(self.lo_freq) #just added does this do this command
             # equivalent of: ncoconf.py udp://10.0.15.11 .DAC=896e6 .ADC=-896e6
             self.set_rf_ncos({"DAC": self.lo_freq, "ADC": -self.lo_freq})
+            # equivalent of: pktsrcsel.py udp://10.0.15.11 sproc=ENABLED
+            self.set_pktsrc("sproc", "ENABLED")
 
 
             self.fset = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":fullset:", 'fset0')
@@ -274,6 +276,31 @@ class readout(object):
                           % (path, name, float(freq), actual, (requested - actual) * 1e3))
             if not matched:
                 print("Warning: no RF NCO matching '%s' found" % argname)
+
+    def set_pktsrc(self, objname, choice, srcname=None, verbose=True):
+        '''
+        Select packet sources, same as running pktsrcsel.py.
+        objname: regex matched against the packet source object name (e.g. "sproc")
+        choice: source selection to write (e.g. "ENABLED")
+        srcname: optional regex matched against the source name
+        e.g. set_pktsrc("sproc", "ENABLED") is equivalent to
+        pktsrcsel.py udp://10.0.15.11 sproc=ENABLED
+        '''
+        pkteids = fpgaiphelpers.filtereid(self.eids, interfaces.pktsrc, self.ctrlif.url.fragment, None)
+        for eid in pkteids:
+            classobj = fpgaiphelpers.findclass(eid.vlnv)
+            classobj(self.ctrlif, offset=eid.base, entityid=eid) # instantiate, registers the pktsrc
+
+        matched = False
+        for obj, sname in interfaces.pktsrc.get_pktsrc_list():
+            if objname and not re.search(objname, obj.get_pktsrc_name()): continue
+            if srcname and not re.search(srcname, sname): continue
+            matched = True
+            obj.write_pktsrc(choice, srcname=sname)
+            if verbose:
+                print("pktsrc %s.%s -> %s" % (obj.get_pktsrc_name(), sname, obj.read_pktsrc(sname)))
+        if not matched:
+            print("Warning: no packet source matching '%s' found" % objname)
 
     def regrw(self,addr,data=None):
         match = re.fullmatch("([^=\s]+)", addr)
