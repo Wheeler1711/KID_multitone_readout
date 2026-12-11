@@ -571,19 +571,25 @@ class readout(object):
         Pretend we are vna for finding resonances
         currently limited to putting tone ~10MHz apart
         '''
-        n_tones = int(stop-start)//(int(min_tone_spacing))+1
-        if n_tones >1001:
-            n_tones = 1001
-        print("Using "+str(n_tones)+" for VNA sweep")
-        self.frequencies = list(np.linspace(start-self.lo_freq,stop-self.lo_freq,n_tones))
-        if 0 in self.frequencies: #don't put tone on LO
-            n_tones = n_tones - 1
-            self.frequencies = list(np.linspace(start-self.lo_freq,stop-self.lo_freq,n_tones))
-        tone_spacing = self.frequencies[1]-self.frequencies[0]
-        npts = int(tone_spacing//resolution)
+        # The wfplayer can only put tones on a grid of tone_res, so make the tone spacing an
+        # (even) multiple of tone_res and put the tones on that grid. Otherwise each tone gets
+        # rounded independently and the spacing between tones is not uniform.
+        tone_res = self.wfplayer.get_tone_freq_res()
+        max_tones = 1001
+        tone_spacing = max(min_tone_spacing, (stop-start)/(max_tones-1))
+        tone_spacing = np.ceil(tone_spacing/(2*tone_res))*2*tone_res
+        n_tones = int(np.ceil((stop-start)/tone_spacing))+1
+        first_tone = np.round((start-self.lo_freq)/tone_res)*tone_res
+        frequencies = first_tone + np.arange(n_tones)*tone_spacing
+        if np.any(np.abs(frequencies) < tone_res/2): #don't put tone on LO, shift grid by half a spacing
+            frequencies = frequencies + tone_spacing/2
+        self.frequencies = list(frequencies)
+        print("Using %d tones for VNA sweep, tone spacing = %.3f kHz" % (n_tones, tone_spacing/1e3))
 
-        #iq_sweep_freqs = np.linspace(self.lo_freq-tone_spacing/2,self.lo_freq+tone_spacing/2,npts)
-        iq_sweep_freqs = np.linspace(-tone_spacing/2,tone_spacing/2,npts) 
+        # each tone sweeps [-spacing/2, spacing/2) in equal steps so neighboring tones' sweeps
+        # butt up against each other with the same step and no duplicated frequency
+        npts = max(1, int(round(tone_spacing/resolution)))
+        iq_sweep_freqs = -tone_spacing/2 + np.arange(npts)*tone_spacing/npts
         if set_freqs:
             self.set_frequencies(self.frequencies,amplitude = 0.8/n_tones)
 
