@@ -1,5 +1,15 @@
 # KID_multitone_readout
 
+# Configuration (do this before starting)
+
+Settings that depend on the setup or the experiment are read from `readout_config.toml` in this directory when `mr.readout()` starts. Before your first run on a machine, copy the example and edit it:
+```
+cp readout_config_example.toml readout_config.toml
+```
+At the start of each new experiment, check `data_dir` (where data is saved). Also check `lo_freq`, `mode`, `downsample`, the RFSoC address `ctrl` and the lab brick attenuator serial numbers whenever the hardware changes. `{date}` in `data_dir` is replaced with today's date (e.g. `~/multitone_data/{date}` -> `~/multitone_data/20261211`). `readout_config.toml` is not tracked by git, so each machine keeps its own. If the file is missing, the defaults in `DEFAULT_CONFIG` at the top of `multitone_readout.py` are used.
+
+Any setting can also be overridden for one session, e.g. `mr.readout(data_dir = "/data2/{date}_new_array/")`.
+
 Getting started
 
 first cd into the KID_multitone_readout directory
@@ -12,7 +22,7 @@ import multitone_readout as mr
 readout = mr.readout()
 help(readout)
 Press Q to exit
-readout.vna_sweep(400e6,1200e6, average_time = 0.001, min_tone_spacing = 20e6) # Varies depending on the MKID array (power is distributed between tones)
+readout.vna_sweep() # default LO +/- 450 MHz with 1001 tones, or e.g. readout.vna_sweep(400e6,1200e6, n_tones = 41) (power is distributed between tones)
 readout.input_attenuator.set_attenuation(0); # May vary depending on the setup, in the first time the input attenuator was bypassed  
 readout.output_attenuation.set_attenuation(25); # May vary depending on the setup 
 readout.find_resonators() # Select smoothing for the baseline removal and press Q (opens a new window)
@@ -58,7 +68,7 @@ readout.res_class = np.load("YYMMDD_HHMMSS_resonators.csv");
 If you want to change the save directory after reloading and adjusting the list of resonators 
 ```
 print(readout.data_dir) # shows the existing save directory
-readout.data_dir = "/place_the_new_path_here/"
+readout.set_data_dir("/place_the_new_path_here/") # creates it if needed
 ```
 
 # Finding resonators
@@ -169,6 +179,7 @@ busybox telnet 192.168.4.11            # log in to Raspberry pi
 busybox telnet 192.168.6.11            # log in to rfsoc (not necessary, Raspberry pi controls rfsoc)
 
 # Start-up commands for FPGA and Raspberry PI 
+# (the regrw, ncoconf and pktsrcsel commands below are now run automatically by mr.readout())
 regrw.py udp://10.0.15.11 0x08000018=0x6a777787 0x08000048=0x5154 0x08000050=0xf25af2a5  0x09000018=0x67777701
 ncoconf.py udp://10.0.15.11 .DAC=896e6 .ADC=-896e6
 pktsrcsel.py udp://10.0.15.11 sproc=ENABLED    #enable the averaging timestream  

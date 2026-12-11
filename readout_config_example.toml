@@ -1,0 +1,11 @@
+# Copy to readout_config.toml (not tracked by git) and edit for this machine.
+# Anything left out uses DEFAULT_CONFIG in multitone_readout.py.
+# Keyword arguments to readout() override these, e.g. readout(data_dir = "/data2/...").
+
+ctrl = "udp://10.0.15.11"
+data_dir = "~/multitone_data/{date}"  # {date} is replaced with today's date, e.g. 20261211
+lo_freq = 896e6
+mode = "normal"  # "normal" or "ttl"
+downsample = 256  # number of samples averaged on the FPGA
+input_attenuator_serial = 11874  # lab brick on the input of the detectors
+output_attenuator_serial = 11875  # lab brick on the output of the detectors

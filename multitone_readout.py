@@ -32,12 +32,54 @@ import re
 import rfnco as rfnco
 from matplotlib.animation import FuncAnimation
 from scipy import signal # Added by AnV on 01/19/2024 for downsampling data before saving it 
+try:
+    import tomllib
+except ModuleNotFoundError: # python < 3.11
+    import tomli as tomllib
+
+# Settings that change between setups or experiments. These are the fallback values; put the
+# values for this machine in readout_config.toml (see readout_config_example.toml).
+DEFAULT_CONFIG = {
+    "ctrl": "udp://10.0.15.11",
+    "data_dir": "~/multitone_data/{date}", # {date} is replaced with today's date, e.g. 20261211
+    "lo_freq": 896e6,
+    "mode": "normal", # 'normal' or 'ttl'
+    "downsample": 256, # number of samples averaged on the FPGA (sproc)
+    "input_attenuator_serial": 11874, # lab brick on the input of the detectors
+    "output_attenuator_serial": 11875, # lab brick on the output of the detectors
+}
+DEFAULT_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "readout_config.toml")
+
+def load_config(config_file = None):
+    '''
+    Return DEFAULT_CONFIG updated with the values in config_file
+    (default readout_config.toml next to this file, skipped if it does not exist)
+    '''
+    config = dict(DEFAULT_CONFIG)
+    path = config_file if config_file is not None else DEFAULT_CONFIG_FILE
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            file_config = tomllib.load(f)
+        unknown = sorted(set(file_config) - set(DEFAULT_CONFIG))
+        if unknown:
+            print("Warning: unknown settings in %s ignored: %s" % (path, ", ".join(unknown)))
+        config.update({key: value for key, value in file_config.items() if key in DEFAULT_CONFIG})
+        print("loaded config from " + path)
+    elif config_file is not None:
+        raise FileNotFoundError(path)
+    else:
+        print("no config file at %s, using defaults" % path)
+    return config
 
 class readout(object):
 
-    def __init__(self,connect_rfsoc = True):
+    def __init__(self,connect_rfsoc = True, config_file = None, data_dir = None, lo_freq = None, ctrl = None,
+                 mode = None, downsample = None, input_attenuator_serial = None, output_attenuator_serial = None):
         '''
         readout class for interfacing with RFSOC firmware
+        Settings come from (highest priority first): the keyword arguments here,
+        the config file (default readout_config.toml next to this file), DEFAULT_CONFIG
+        e.g. readout(data_dir = "/data2/20261215_new_array/")
         General procedue might be
         readout.vna_sweep(start,stop)
         readout.find_resonators()
@@ -53,13 +95,20 @@ class readout(object):
         readout.take_noise_set()
         To debug software without connecting to RFSOC set connect_rfsoc = False
         '''
+        self.config = load_config(config_file)
+        overrides = dict(data_dir = data_dir, lo_freq = lo_freq, ctrl = ctrl, mode = mode, downsample = downsample,
+                         input_attenuator_serial = input_attenuator_serial,
+                         output_attenuator_serial = output_attenuator_serial)
+        self.config.update({key: value for key, value in overrides.items() if value is not None})
+
         #self.ctrl = "tcp://192.168.0.128"
         #self.mode = 'normal'#'ttl' #'ttl' or 'normal'
         self.average = True
-        self.mode = 'normal'#'ttl'; #'ttl'; #'normal' 
-        self.downsample = 256;  
+        self.mode = self.config["mode"] #'ttl' or 'normal'
+        self.downsample = int(self.config["downsample"])
         self.data_rate = 250000 # default only used when connect_rfsoc = False, otherwise calculated from firmware below
-        self.ctrl = "udp://10.0.15.11" 
+        self.ctrl = self.config["ctrl"]
+        self.lo_freq = float(self.config["lo_freq"])
         self.window_type = "roach2"
         #self.window_type = "hft70-1024"
         self.merge = 256
@@ -84,14 +133,14 @@ class readout(object):
         self.amplitude = 0.4
         #self.lo = hp.synthesizer()
         #self.lo = an.synthesizer()
-        self.data = "udp://10.0.15.11"
+        self.data = self.ctrl
         self.iq_sweep_data = None
         self.iq_sweep_data_corr = None #IQ sweep data with cabel delay removed
         self.iq_sweep_data_old = None
         #self.input_attenuator = weinchel.attenuator('GPIB0::8::INSTR') #input to detectors, output of fpga
         #self.output_attenuator = None#weinchel.attenuator()
-        self.input_attenuator = corelabbrick.Attenuator(0x41f,0x1208,11874) #input of detectors
-        self.output_attenuator = corelabbrick.Attenuator(0x41f,0x1208,11875) #output of detectors
+        self.input_attenuator = corelabbrick.Attenuator(0x41f,0x1208,self.config["input_attenuator_serial"]) #input of detectors
+        self.output_attenuator = corelabbrick.Attenuator(0x41f,0x1208,self.config["output_attenuator_serial"]) #output of detectors
         #self.BB = cc.temp_control()
         self.res_class = res_class.resonators_class([])
         self.vna_data = None
@@ -99,35 +148,7 @@ class readout(object):
         self.stream_data = None
         self.ttl_data = None
         self.average_data= None
-        #self.data_dir = "/data2/20231021_CCAT_array_2_optical_more_polcal_results/"
-        #self.data_dir = "/data2/20231130_CCAT_array_1_trimmed/"
-        #self.data_dir = "/data2/20240125_CCAT_array_1_optical/"
-        #self.data_dir = "/data2/20240228_NbTiN_blackbody_and_Al_MKIDs/measurements_at_250mK/"
-        #self.data_dir = "/data/multitone_data/20260527_CCAT_led_map_350GHz_frontside_3_after_trim/"
-        #self.data_dir = "/data2/20260813_SOUK_OMT_nominal_FTS/"
-        #self.data_dir = "/data/multitone_data/20261027_led_map_EoRSpec_v2_array_1/"
-        #self.data_dir = "/data2/20261006_SOUK_nominal_cryo_polcal/"
-        #self.data_dir = "/data2/20261029_SOUK_nominal_cryo_polcal_filtering_black_paint/"
-        #self.data_dir = "/data2/20261119_SOUK_v2_nominal_cryo_polcal/"
-        #self.data_dir = "/data/multitone_data/20261027_led_map_TiN_280GHz"
-        #self.data_dir = "/data2/20260212_CCAT_350GHz_front_side_array1_FTS/20260212_FTS_measurements_vertical" 
-        #self.data_dir = "/data2/20260209_cryo_polcal_Toltec_2_polarizers/"
-        #self.data_dir = "/data2/20260205_cryo_polcal_Toltec_one_pixel/"
-        #self.data_dir = "/data2/20250916_CCAT_350GHz_array_polcal/"
-        #self.data_dir = "/data2/20251114_cryo_polcal_Toltec_remeasured/"
-        #self.data_dir = "/data2/20251208_cryo_polcal_CCAT_850GHz_Ti_backshort/"
-        #self.data_dir = "/data2/20260113_cryo_polcal_Toltec_2_polarizers/"
-        #self.data_dir = "/data2/20251104_cryo_polcal_CCAT_850GHz/"
-        #self.data_dir = "/data2/20240521_Toltec_chip_polcal/"
-        #self.data_dir = "/data2/20240815_EoRSpec_260GHz_array_1_LED_mapping/"
-        #self.data_dir = "/data2/20241011_trimmed_CCAT_TiN_array_FTS/"
-        #self.data_dir = "/data2/20240604_NbTiN_blackbody_at_10K/"
-        #self.data_dir = "/data2/20250722_cryo_polcal_first_test/"
-        self.data_dir = "/data2/20261204_souk_v2_ledmap_nominalmmstep"
-        self.data_dir = os.path.expanduser(self.data_dir)
-        print(self.data_dir)
-        if not os.path.exists(self.data_dir):
-            os.makedirs(self.data_dir)
+        self.set_data_dir(self.config["data_dir"])
         self.vna_save_filename = "vna_sweep"
         self.iq_sweep_save_filename = "iq_sweep.p"
         self.stream_save_filename = "stream.p"
@@ -146,8 +167,7 @@ class readout(object):
             self.ctrlif.debug = [self.insane, self.show_access]
 
             self.lo = rfnco.rfnco("rfrtconfa",self.ctrlif,self.dataif,self.eids) # is this used anymore
-            self.lo_freq = 896.0*10**6 #814.00*10**6
-            #self.lo_freq = 448.0*10**6
+            # self.lo_freq is set from the config above
             #self.lo.set_frequency(self.lo_freq,fix_phase = False)
             # the other lo for doing sweeps
 
@@ -355,6 +375,16 @@ class readout(object):
             packets_per_second += self.data_rate/self.merge # raw stream packets
         n_packets = max(1, int(duration*packets_per_second))
         return n_packets*1024*8
+
+    def set_data_dir(self, data_dir):
+        '''
+        Change where data is saved, creating the directory if needed
+        {date} in data_dir is replaced with today's date, e.g. "~/multitone_data/{date}" -> "~/multitone_data/20261211"
+        '''
+        self.data_dir = os.path.expanduser(data_dir.replace("{date}", time.strftime("%Y%m%d")))
+        print("data_dir = " + self.data_dir)
+        if not os.path.exists(self.data_dir):
+            os.makedirs(self.data_dir)
 
     def create_folder(self, folder_name = ""): # Added by AnV
         self.folder_name = folder_name; 
