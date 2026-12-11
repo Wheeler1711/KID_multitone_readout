@@ -9,3 +9,6 @@ mode = "normal"  # "normal" or "ttl"
 downsample = 256  # number of samples averaged on the FPGA
 input_attenuator_serial = 11874  # lab brick on the input of the detectors
 output_attenuator_serial = 11875  # lab brick on the output of the detectors
+bluefors_tc_ip = ""  # Bluefors temperature controller IP, "" for none (e.g. "169.254.174.7")
+bluefors_tc_channel = 7  # thermometer channel for readout.bath_temperature_controller.get_temp()
+bluefors_tc_heater = 4  # heater for readout.bath_temperature_controller.set_temp()

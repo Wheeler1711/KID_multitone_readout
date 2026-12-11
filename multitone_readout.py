@@ -47,6 +47,9 @@ DEFAULT_CONFIG = {
     "downsample": 256, # number of samples averaged on the FPGA (sproc)
     "input_attenuator_serial": 11874, # lab brick on the input of the detectors
     "output_attenuator_serial": 11875, # lab brick on the output of the detectors
+    "bluefors_tc_ip": "", # Bluefors temperature controller, "" for none (e.g. "169.254.174.7")
+    "bluefors_tc_channel": 7, # thermometer channel read by readout.bath_temperature_controller.get_temp()
+    "bluefors_tc_heater": 4, # heater used by readout.bath_temperature_controller.set_temp()
 }
 DEFAULT_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "readout_config.toml")
 
@@ -141,6 +144,12 @@ class readout(object):
         #self.output_attenuator = None#weinchel.attenuator()
         self.input_attenuator = corelabbrick.Attenuator(0x41f,0x1208,self.config["input_attenuator_serial"]) #input of detectors
         self.output_attenuator = corelabbrick.Attenuator(0x41f,0x1208,self.config["output_attenuator_serial"]) #output of detectors
+        self.bath_temperature_controller = None
+        if self.config["bluefors_tc_ip"]:
+            from submm.instruments import bluefors_tc
+            self.bath_temperature_controller = bluefors_tc.temp_control(self.config["bluefors_tc_ip"],
+                                                                   channel = self.config["bluefors_tc_channel"],
+                                                                   heater = self.config["bluefors_tc_heater"])
         #self.BB = cc.temp_control()
         self.res_class = res_class.resonators_class([])
         self.vna_data = None

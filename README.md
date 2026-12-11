@@ -201,6 +201,30 @@ logout
 
 
 ```
+# Bluefors temperature controller (bath temperature)
+The Bluefors temperature controller is at the link-local address 169.254.174.7 on the switch connected to `eno2np1`. To talk to it, this computer also needs an address in 169.254.0.0/16 on that port. Otherwise the controller's replies don't come back, even though both are on the same switch.
+
+Make it permanent (`eno2np1` is managed by the NetworkManager connection `intranet`):
+```
+sudo nmcli con mod intranet +ipv4.addresses 169.254.10.20/16
+sudo nmcli con up intranet                 # apply now (briefly drops eno2np1: XY stage, power strip)
+nmcli -g ipv4.addresses con show intranet  # should list 192.168.0.20/20 and 169.254.10.20/16, then it survives a reboot
+```
+To add it only until the next reboot, use `sudo ip addr add 169.254.10.20/16 dev eno2np1` instead. Check the connection with:
+```
+ping -c 3 169.254.174.7
+curl -s http://169.254.174.7:5001/system   # should say "type": "Bluefors TC"
+```
+
+Set `bluefors_tc_ip = "169.254.174.7"` in `readout_config.toml`, then in python:
+```
+readout.bath_temperature_controller.get_temp()       # K, channel bluefors_tc_channel (7 = MXC)
+readout.bath_temperature_controller.get_temp_mK()
+readout.bath_temperature_controller.set_temp(0.150)  # PID setpoint in K on heater bluefors_tc_heater (4 = MXC-heater)
+readout.bath_temperature_controller.get_heaters()    # settings of all heaters
+```
+Heaters 1-3 are the heat switches and the still heater. The driver refuses to change them unless `allow_fridge_heaters = True` is passed.
+
 # Remote view of Linux using RealVNC Viewer (Windows Powershell)
 ```
 vncserver -geometry 1800x1000 :3
