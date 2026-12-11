@@ -608,19 +608,35 @@ class readout(object):
             self.write_resonator_tones()
 
 
-    def vna_sweep(self,start,stop,resolution = 1*10**3,average_time = 0.01,min_tone_spacing = 2.5*10**6, plot=True, set_freqs=True):
+    def vna_sweep(self,start = None,stop = None,resolution = 1*10**3,average_time = 0.01,n_tones = 1001, plot=True, set_freqs=True):
         '''
         Pretend we are vna for finding resonances
-        currently limited to putting tone ~10MHz apart
+        start, stop: sweep range in Hz, default LO - 450 MHz to LO + 450 MHz
+                     start is never allowed below 100 MHz
+        n_tones: number of tones spread evenly from start to stop (max 1001),
+                 each tone sweeps +/- half the tone spacing
         '''
+        min_start = 100*10**6
+        if start is None:
+            start = self.lo_freq - 450*10**6
+        if stop is None:
+            stop = self.lo_freq + 450*10**6
+        if start < min_start:
+            print("start limited to %.1f MHz (was %.1f MHz)" % (min_start/1e6, start/1e6))
+            start = min_start
+        max_tones = 1001
+        if n_tones > max_tones:
+            print("n_tones limited to %d (was %d)" % (max_tones, n_tones))
+            n_tones = max_tones
+        n_tones = max(1, int(n_tones))
+
         # The wfplayer can only put tones on a grid of tone_res, so make the tone spacing an
         # (even) multiple of tone_res and put the tones on that grid. Otherwise each tone gets
         # rounded independently and the spacing between tones is not uniform.
+        # Spacing is rounded up so n_tones still cover start to stop.
         tone_res = self.wfplayer.get_tone_freq_res()
-        max_tones = 1001
-        tone_spacing = max(min_tone_spacing, (stop-start)/(max_tones-1))
+        tone_spacing = (stop-start)/max(1, n_tones-1)
         tone_spacing = np.ceil(tone_spacing/(2*tone_res))*2*tone_res
-        n_tones = int(np.ceil((stop-start)/tone_spacing))+1
         first_tone = np.round((start-self.lo_freq)/tone_res)*tone_res
         frequencies = first_tone + np.arange(n_tones)*tone_spacing
         if np.any(np.abs(frequencies) < tone_res/2): #don't put tone on LO, shift grid by half a spacing
