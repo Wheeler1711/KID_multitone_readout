@@ -421,9 +421,9 @@ class readout(object):
             self.wfplayer.set_tone(self.group,i,frequencies[i],phase[i],phase[i],amplitude[i],amplitude[i])
             self.real_freq_list.append(self.wfplayer.get_tone(self.group,i)[0])
 
-        self.wfplayer.write_tone_list()
-
-        if fill_DAQ_range: # this is ineffecient currently writing tones to board twice
+        if fill_DAQ_range:
+            # build the waveform without writing it, rescale the amplitudes, then write only once
+            self.generate_waveform()
             maximum_of_wave = np.max((np.abs(np.real(self.wfplayer.wave)),np.abs(np.imag(self.wfplayer.wave))))
             scale_factor = (0.9*(2**16//2-1))/maximum_of_wave
             amplitude = amplitude*scale_factor
@@ -433,10 +433,12 @@ class readout(object):
             for i in range(0,len(frequencies)):
                 self.wfplayer.set_tone(self.group,i,frequencies[i],phase[i],phase[i],amplitude[i],amplitude[i])
                 self.real_freq_list.append(self.wfplayer.get_tone(self.group,i)[0])
-            self.wfplayer.write_tone_list()
+            self.write_tone_list()
             maximum_of_wave = np.max((np.abs(np.real(self.wfplayer.wave)),np.abs(np.imag(self.wfplayer.wave))))
             if maximum_of_wave>0.95*(2**16//2-1):
                 print("!!!!Warning you may be clipping DAC waverform!!!!")
+        else:
+            self.write_tone_list()
 
         # old way with list
         #self.real_freq_list = self.wfplayer.set_tone_list(self.group, frequencies, write=True, amp=amplitude[0])
@@ -451,6 +453,46 @@ class readout(object):
 
         print()
 
+    def generate_waveform(self):
+        '''
+        Fast replacement for the waveform generation in wfplayer.write_tone_list().
+        Every tone sits on an integer bin n of the waveform buffer (length depth), so the sum of
+        all tones is just an inverse FFT of the tone spectrum instead of one full-length
+        complex exponential per tone. Result is stored in self.wfplayer.wave, same as the library.
+        '''
+        wf = self.wfplayer
+        depth = wf.depth
+        params = [p for g in range(wf.get_group_count()) for p in wf.tonelist[g].values()]
+        params = np.array([p for p in params if p[0] != 0], dtype=float).reshape(-1, 5) # library refuses to add DC
+        bins = params[:, 0].astype(np.int64) % depth
+        spec_i = np.zeros(depth, dtype=complex)
+        spec_q = np.zeros(depth, dtype=complex)
+        np.add.at(spec_i, bins, params[:, 3]*32767.0*np.exp(2j*np.pi*params[:, 1]/360.0))
+        np.add.at(spec_q, bins, params[:, 4]*32767.0*np.exp(2j*np.pi*params[:, 2]/360.0))
+        wave_i = np.fft.ifft(spec_i)*depth
+        if np.array_equal(spec_i, spec_q):
+            wave_q = wave_i
+        else:
+            wave_q = np.fft.ifft(spec_q)*depth
+        wf.wave = wave_i.real + 1j*wave_q.imag
+        return wf.wave
+
+    def waveform_to_values(self, wave):
+        '''
+        Vectorized version of the per-sample clip/truncate/pack loop in wfplayer.write_tone_list()
+        '''
+        def to_uint16(x):
+            return np.trunc(np.clip(x, -32768, 32767)).astype(np.int64) & 0xFFFF
+        real, imag = to_uint16(wave.real), to_uint16(wave.imag)
+        values = (real << 16 | imag) if self.wfplayer.iqorder else (imag << 16 | real)
+        return values.tolist()
+
+    def write_tone_list(self):
+        '''
+        Same result as self.wfplayer.write_tone_list() but much faster
+        '''
+        self.wfplayer.write_values(self.waveform_to_values(self.generate_waveform()))
+
     def write_scaled_frequencies(self,scale):
         amplitude = self.amplitude*scale
         self.real_freq_list = []
@@ -458,7 +500,7 @@ class readout(object):
         for i in range(0,len(self.frequencies)):
             self.wfplayer.set_tone(self.group,i,self.frequencies[i],self.phase[i],self.phase[i],amplitude[i],amplitude[i])
             self.real_freq_list.append(self.wfplayer.get_tone(self.group,i)[0])
-        self.wfplayer.write_tone_list()
+        self.write_tone_list()
         maximum_of_wave = np.max((np.abs(np.real(self.wfplayer.wave)),np.abs(np.imag(self.wfplayer.wave))))
         print("max of wave = ",maximum_of_wave)
 
