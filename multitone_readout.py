@@ -885,6 +885,9 @@ class readout(object):
 
 
     def close(self):
+        for attenuator in (self.input_attenuator, self.output_attenuator):
+            if attenuator is not None and hasattr(attenuator, "close"):
+                attenuator.close()
         self.dataif.close()
         self.ctrlif.close()
 
