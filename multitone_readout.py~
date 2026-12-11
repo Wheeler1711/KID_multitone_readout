@@ -1,0 +1,93 @@
+import matplotlib.pyplot as plt
+import numpy as np
+import qsghw.core.helpers as corehelpers
+import qsghw.fpgaip.helpers as fpgaiphelpers
+import qsghw.misc.windows as windows
+import time
+
+class readout(object):
+
+    def __init__(self):
+        self.ctrl = "tcp://127.0.0.1"
+        self.window_type = "roach2"
+        self.merge = 256
+        self.decimate = 1
+        self.amp = 0.4
+        self.data = "Auto"
+        self.open_data = True
+        self.quiet = True
+        self.insane = False
+        self.regaccess = False
+        self.debug = False
+        self.verbose = False
+        self.group = 0
+        self.fshift = -24
+        self.pshift = 0
+        self.qshift = -16
+        self.frequencies = [-19.875*10**6,-50*10**6]
+        self.amplitude = 0.4
+
+        (self.ctrlif, self.dataif, self.eids) = corehelpers.open(self.ctrl, self.data, opendata=self.open_data,
+                                                                 verbose=self.debug, quiet=self.quiet)
+
+        self.ctrlif.debug = [insane, args.show_access]
+
+        self.wfplayer = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":wfplayer:")
+        self.frontend = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":chpfbfft:")
+        self.circb = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":circbuffer:", "")
+        self.wfplayer.debug = self.frontend.debug = self.frontend.pfbfft.debug = self.frontend.binsel[args.group].debug \
+            = self.frontend.fineddc[self.group].debug = self.circb.debug = (self.regaccess, self.debug, self.verbose)
+        assert self.wfplayer and self.frontend and self.circb
+
+        self.samplerate = self.wfplayer.samplerate = self.frontend.get_samplerate()
+        self.iqorder = self.wfplayer.iqorder = True if self.frontend.get_iqorder() else False
+        print()
+        print("samplerate = %8.3f MHz   iqorder = %d" % (samplerate/1e6, iqorder))
+        print()
+
+        # stop flow of data
+        self.frontend.write_monstop(1)
+
+        # generate and write window - accept exteneded window names
+        # okay to overwirte window?
+        self.window = windows.mkwinbyextname(self.window_type, self.frontend.get_windowlen(), self.frontend.get_fftlen())
+        print("window =", self.window_type, len(window))
+
+        self.frontend.write_fshift(self.fshift)
+        self.frontend.write_pshift(self.pshift)
+        self.frontend.write_qshift(self.qshift)
+        print("bit shifts after filter pfbfft fineddc =", self.frontend.read_fshift(), self.frontend.read_pshift(),
+              self.frontend.read_qshift())
+        print()
+
+        self.set_frequencies(self,self.frequencies)
+
+        # reset every frontend block, restart flow
+        self.frontend.write_rstall(1)
+        self.frontend.write_rstall(0)
+        self.frontend.write_monstop(0)
+
+        # check that data is flowing: print conters 4 times
+        for i in range(4):
+            f = self.frontend # shorthand
+            print("running = %d   counters = %8d %8d %8d %8d" % (f.read_monrunning(), f.read_monvalcnt(), f.read_monlastcnt(),
+                                                                 f.read_monpktcnt(), f.read_monlosscnt()))
+            time.sleep(0.05)
+        print()
+
+        print("wfplayer freq res = %10.6f kHz" % (self.wfplayer.get_tone_freq_res() / 1000))
+        print("frontend freq res = %10.6f kHz" % (self.frontend.get_chan_freq_res() / 1000))
+        print()
+
+    def set_frequecies(self,frequencies):
+        self.realfreqlist = self.wfplayer.set_tone_list(self.group, frequencies, write=True, amp=self.amplitude)
+        self.chanlist = self.frontend.set_chan_list(self.group, self.realfreqlist, write=True)
+        self.binnolist = [ self.frontend.get_chan(self.group, i)[1] for i in self.chanlist ]
+
+        print()
+        print("     asked         actual       fftbin  channel")
+        for i in range(len(frequencies)):
+            print("  %8.3f MHz   %8.3f MHz   %6d   %6d" % (self.freqlist[i]/1e6, self.realfreqlist[i]/1e6,
+                                                           self.binnolist[i], self.chanlist[i]))
+
+        print()

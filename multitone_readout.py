@@ -54,18 +54,18 @@ class readout(object):
         To debug software without connecting to RFSOC set connect_rfsoc = False
         '''
         #self.ctrl = "tcp://192.168.0.128"
-        self.mode = 'ttl' #'normal'
+        #self.mode = 'normal'#'ttl' #'ttl' or 'normal'
         self.average = True
-        #self.mode = 'ttl'
-        self.downsample = 16
+        self.mode = 'normal'#'ttl'; #'ttl'; #'normal' 
+        self.downsample = 256;  
         self.data_rate = 250000 # Changed by AnV 02/05/2024
         self.ctrl = "udp://10.0.15.11" 
         self.window_type = "roach2"
         #self.window_type = "hft70-1024"
         self.merge = 256
-        self.decimate = 1
+        self.decimate = 1 
         self.amp = 0.4
-        self.output = "FINEDDC"
+        self.output = "FINEDDC" 
         self.data = "Auto"
         self.open_data = True
         self.quiet = True
@@ -90,8 +90,8 @@ class readout(object):
         self.iq_sweep_data_old = None
         #self.input_attenuator = weinchel.attenuator('GPIB0::8::INSTR') #input to detectors, output of fpga
         #self.output_attenuator = None#weinchel.attenuator()
-        self.input_attenuator = corelabbrick.Attenuator(0x41f,0x1208,11874)
-        self.output_attenuator = corelabbrick.Attenuator(0x41f,0x1208,11875)
+        self.input_attenuator = corelabbrick.Attenuator(0x41f,0x1208,11874) #input of detectors
+        self.output_attenuator = corelabbrick.Attenuator(0x41f,0x1208,11875) #output of detectors
         #self.BB = cc.temp_control()
         self.res_class = res_class.resonators_class([])
         self.vna_data = None
@@ -103,12 +103,27 @@ class readout(object):
         #self.data_dir = "/data2/20231130_CCAT_array_1_trimmed/"
         #self.data_dir = "/data2/20240125_CCAT_array_1_optical/"
         #self.data_dir = "/data2/20240228_NbTiN_blackbody_and_Al_MKIDs/measurements_at_250mK/"
-        #self.data_dir = "/data/multitone_data/20250611_CCAT_led_map_350GHz_test_array/"
+        #self.data_dir = "/data/multitone_data/20260527_CCAT_led_map_350GHz_frontside_3_after_trim/"
+        #self.data_dir = "/data2/20260813_SOUK_OMT_nominal_FTS/"
+        #self.data_dir = "/data/multitone_data/20261027_led_map_EoRSpec_v2_array_1/"
+        #self.data_dir = "/data2/20261006_SOUK_nominal_cryo_polcal/"
+        #self.data_dir = "/data2/20261029_SOUK_nominal_cryo_polcal_filtering_black_paint/"
+        #self.data_dir = "/data2/20261119_SOUK_v2_nominal_cryo_polcal/"
+        #self.data_dir = "/data/multitone_data/20261027_led_map_TiN_280GHz"
+        #self.data_dir = "/data2/20260212_CCAT_350GHz_front_side_array1_FTS/20260212_FTS_measurements_vertical" 
+        #self.data_dir = "/data2/20260209_cryo_polcal_Toltec_2_polarizers/"
+        #self.data_dir = "/data2/20260205_cryo_polcal_Toltec_one_pixel/"
+        #self.data_dir = "/data2/20250916_CCAT_350GHz_array_polcal/"
+        #self.data_dir = "/data2/20251114_cryo_polcal_Toltec_remeasured/"
+        #self.data_dir = "/data2/20251208_cryo_polcal_CCAT_850GHz_Ti_backshort/"
+        #self.data_dir = "/data2/20260113_cryo_polcal_Toltec_2_polarizers/"
+        #self.data_dir = "/data2/20251104_cryo_polcal_CCAT_850GHz/"
         #self.data_dir = "/data2/20240521_Toltec_chip_polcal/"
         #self.data_dir = "/data2/20240815_EoRSpec_260GHz_array_1_LED_mapping/"
         #self.data_dir = "/data2/20241011_trimmed_CCAT_TiN_array_FTS/"
         #self.data_dir = "/data2/20240604_NbTiN_blackbody_at_10K/"
-        self.data_dir = "/data2/20250722_cryo_polcal_first_test/"
+        #self.data_dir = "/data2/20250722_cryo_polcal_first_test/"
+        self.data_dir = "/data2/20261204_souk_v2_ledmap_nominalmmstep"
         self.data_dir = os.path.expanduser(self.data_dir)
         print(self.data_dir)
         if not os.path.exists(self.data_dir):
@@ -130,16 +145,21 @@ class readout(object):
                                                                  verbose=self.debug, quiet=self.quiet)
             self.ctrlif.debug = [self.insane, self.show_access]
 
-            self.lo = rfnco.rfnco("rfrtconfa",self.ctrlif,self.dataif,self.eids)
-            self.lo_freq = 896.0*10**6;#/2#814.00*10**6
+            self.lo = rfnco.rfnco("rfrtconfa",self.ctrlif,self.dataif,self.eids) # is this used anymore
+            self.lo_freq = 896.0*10**6 #814.00*10**6
+            #self.lo_freq = 448.0*10**6
             #self.lo.set_frequency(self.lo_freq,fix_phase = False)
             # the other lo for doing sweeps
+
 
             # initiate the lo
             self.regrw('0x08000018','0x6a777787') #capcel and fesel muxsel outsel use eidtest.py to view names
             self.regrw('0x08000048','0x5154')#extcel mixasel mixbsel mixasel mixbsel
             self.regrw('0x08000050','0xf25af2a5') #
             self.regrw('0x09000018','0x67777701')
+
+            #self.lo.set_frequency(self.lo_freq) #just added does this do this command
+            #ncoconf.py udp://10.0.15.11 .DAC=896e6 .ADC=-896e6
 
 
             self.fset = fpgaiphelpers.makeinstance(self.ctrlif, self.eids, ":fullset:", 'fset0')
@@ -208,7 +228,7 @@ class readout(object):
 
             # check that data is flowing: print conters 4 times
             for i in range(4):
-                f = self.frontend # shorthand
+                f = self.frontend # shorthandf
                 print("running = %d   counters = %8d %8d %8d %8d" % (f.read_monrunning(), f.read_monvalcnt(), f.read_monlastcnt(),
                                                                  f.read_monpktcnt(), f.read_monlosscnt()))
             time.sleep(0.05)
@@ -247,8 +267,8 @@ class readout(object):
         self.regrw('0x08e00028','0') #obs
         self.regrw('0x08e00030','0') #pca start of averaging index 0 start counting
         self.regrw('0x08e00034','1') #pcb start of adding
-        self.regrw('0x08e00038',str(average-1)) #pcc n-1 averageing
-        self.regrw('0x08e0003c',str(average)) #pcd average number
+        self.regrw('0x08e00038',str(average-2)) #pcc n-1 averageing
+        self.regrw('0x08e0003c',str(average-1)) #pcd average number
         self.regrw('0x08e00040','0x00150014') # sela
         self.regrw('0x08e00044','0x07150614') # selb
         self.regrw('0x08e00048','0x07150614') # selc
@@ -467,7 +487,7 @@ class readout(object):
             self.write_resonator_tones()
 
 
-    def vna_sweep(self,start,stop,resolution = 1*10**3,average_time = 0.01,min_tone_spacing = 2.5*10**6, plot=True, set_freqs=True):
+    def vna_sweep(self,start,stop,resolution = 1*10**3,average_time = 0.001,min_tone_spacing = 2.5*10**6, plot=True, set_freqs=True):
         '''
         Pretend we are vna for finding resonances
         currently limited to putting tone ~10MHz apart
@@ -619,18 +639,23 @@ class readout(object):
                 else:
                     print("error with file "+filename)
 
-    def save_stream_data(self,filename_suffix = "", folder_name = "Test", downsampling = 250):
+    def save_stream_data(self,filename_suffix = "", folder_name = "Test", downsampling = 1):
         # Added a new downsampling parameter downsampling  = 250 (default -> 1 kHz sampling rate), by AnV 01/19/2024 
         timestr = time.strftime("%Y%m%d_%H%M%S");
         save_filename = self.data_dir + "/" + self.folder_name + "/" + timestr+"_"+self.stream_save_filename.split(".")[0]+\
             filename_suffix+"."+self.stream_save_filename.split(".")[1]
-        stream_data_downsampled = signal.resample_poly(self.stream_data, 1, downsampling, padtype = 'mean'); 
+        #stream_data_downsampled = signal.resample_poly(self.stream_data, 1, downsampling, padtype = 'mean'); 
+        if self.average:
+            stream_data_downsampled = self.average_data
+        else:
+            stream_data_downsampled = self.stream_data
         if self.mode == 'ttl':
-            ttl_data_downsampled = np.round(signal.resample_poly(self.ttl_data.astype('float'), 1, downsampling, padtype = 'constant'));
-            data_io.write_stream_data(save_filename,self.stream_frequencies,stream_data_downsampled,ttl_data = ttl_data_downsampled, downsampling = downsampling);
+            #ttl_data_downsampled = np.round(signal.resample_poly(self.ttl_data.astype('float'), 1, downsampling, padtype = 'constant'));
+            #data_io.write_stream_data(save_filename,self.stream_frequencies,stream_data_downsampled,ttl_data = ttl_data_downsampled, downsampling = downsampling);
+            data_io.write_stream_data(save_filename,self.stream_frequencies,self.stream_data,ttl_data = self.ttl_data, downsampling = downsampling);
             # Downsampling also added to data_io.write ... function by AnV on 01/19/2024
         else:
-            data_io.write_stream_data(save_filename,self.stream_frequencies,stream_data_downsampled, downsampling = downsampling);
+            data_io.write_stream_data(save_filename,self.stream_frequencies,stream_data_downsampled, downsampling = self.downsample);
         return save_filename
 
     def load_stream_data(self,filename = None):
@@ -727,7 +752,10 @@ class readout(object):
             average_alldata_array = np.zeros(average_alldata.data.shape,dtype = 'complex')
             average_alldata_array = average_alldata.data['i']+1j*average_alldata.data['q']
             if self.mode != 'ttl':
-                return average_alldata_array 
+                if self.merge >1:
+                    return alldata_array, average_alldata_array
+                else:
+                    return average_alldata_array
         if ttl:
             
             (headeroffsets, payloadoffsets, payloadlengths, seqnos) = \
@@ -742,7 +770,10 @@ class readout(object):
             for i in range(0, ttldata.data.shape[0]):
                 #if ttldata.data[i]['active'] == 2147483648 or ttldata.data[i]['active'] == 3221225472: # Do not use
                 ttl_value_list.append(float(bin(ttldata.data[i]['value'][0])[-1]))
-                ttl_time_list.append(float(ttldata.data[i]['t'][0])*10000/2560*pow(10,-9)-alldata.timestamp) 
+                if average:
+                    ttl_time_list.append(float(ttldata.data[i]['t'][0])*10000/2560*pow(10,-9)-average_alldata.timestamp)
+                else:
+                    ttl_time_list.append(float(ttldata.data[i]['t'][0])*10000/2560*pow(10,-9)-alldata.timestamp)
                        
             if verbose:
                 print(sys.getsizeof(consumed),sys.getsizeof(alldata)) 
@@ -756,8 +787,12 @@ class readout(object):
 
             ttl_interp = interpolate.interp1d(ttl_time, ttl_value, kind='previous',bounds_error = False,fill_value = "extrapolate");
             #ttl_array = ttl_interp(np.linspace(ttl_time[0], ttl_time[-1], len(alldata_array.data)));
-            ttl_array = ttl_interp(np.linspace(0,alldata.data.shape[0]/self.data_rate,alldata.data.shape[0]))
-            
+            if average:
+                print("here")# from 0 to total time length spaceing 
+                ttl_array = ttl_interp(np.linspace(0,average_alldata.data.shape[0]/self.data_rate*self.downsample,average_alldata.data.shape[0]))
+            else:
+                ttl_array = ttl_interp(np.linspace(0,alldata.data.shape[0]/self.data_rate,alldata.data.shape[0]))
+                
             # Testing 
             #self.alldata_array = alldata_array
             #self.ttl_array = ttl_array
@@ -1157,7 +1192,7 @@ class readout(object):
         pow_factor[index_high] = median_pow_factor*range_limit
         self.normalizing_amplitudes = self.normalizing_amplitudes*np.sqrt(pow_factor)
 
-    def monitor(self,span = 100e3,average_time = 0.1):
+    def monitor(self,span = 100e3,average_time = 0.1,mode = "continuous"):
         '''
         A function for monitoring the signal in real time
         probably should make put this in a seperate file as it own class
@@ -1204,9 +1239,15 @@ class readout(object):
         self.times = np.zeros(1)
         self.iq_data_w_time = np.zeros(alldata_array.shape[1])
         self.iq_df_over_f_w_time = np.zeros(alldata_array.shape[1])
-        self.all_z_corr = np.zeros(alldata_array.shape[1],dtype = 'complex')
+        if mode != "continuous":
+            self.all_z_corr = np.zeros(alldata_array.shape[1],dtype = 'complex')
+        else:
+            self.all_z_corr = np.zeros(alldata_array.shape,dtype = 'complex')
         for m in range(0,alldata_array.shape[1]):
-            z = np.mean(alldata_array[:,m])
+            if mode == "continuous":
+                z = np.mean(alldata_array[:,m])
+            else:
+                z = alldata_array[:,m]
             z_corr = cal.remove_cable_delay(self.iq_sweep_freqs[self.iq_sweep_freqs.shape[0]//2,m],z,self.tau)
             z_corr = z_corr - self.cal_dict['circle_fit'][m,0] -1j*self.cal_dict['circle_fit'][m,1]
             z_corr = z_corr*np.exp(-1j*self.cal_dict['circle_fit'][m,-1])
