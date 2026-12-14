@@ -772,27 +772,29 @@ class readout(object):
             self.stream_data = self.get_data(stream_len,verbose = False)
 
 
-    def plot_iq_and_stream(self,decimate = 1000):#eventualy decimate -> frequency
-        # decimate only handels 1 sig fig i.e 2000 no 2500
-        if self.stream_data is not None:
-            if self.iq_sweep_data is not None:
-                self.decimated_stream_data = self.stream_data #need deep copy?
-                #factors_of_10 = int(np.floor(np.log10(decimate)))
-                #for k in range(0,factors_of_10):
-                #    self.decimated_stream_data = signal.decimate(self.decimated_stream_data,10,axis = 0)
-                #self.decimated_stream_data = signal.decimate(self.decimated_stream_data,
-                #                                             decimate//(10**factors_of_10),axis =0)
-                #decimate seems to bias the mean
-                self.decimated_stream_data = signal.resample_poly(self.decimated_stream_data,1,decimate,padtype = 'mean')
-
-                ip = tune_resonators.InteractivePlot(self.iq_sweep_freqs,self.iq_sweep_data,
-                                                      stream_data = self.decimated_stream_data,
-                                                      retune = False,flags = self.current_flags())
-                self.update_flags(ip.flags)
-            else:
-                print("No IQ sweep data found: unable to plot")
+    def plot_iq_and_stream(self):
+        '''
+        Plot the iq sweep with the averaged (FPGA downsampled) stream data on top, both corrected for the
+        cable delay self.tau. In ttl mode self.stream_data is the averaged data, otherwise self.average_data.
+        '''
+        average_data = self.stream_data if self.mode == 'ttl' else self.average_data
+        if average_data is None:
+            print("No averaged stream data found: unable to plot")
+            return
+        if self.iq_sweep_data is None:
+            print("No IQ sweep data found: unable to plot")
+            return
+        if self.tau is not None:
+            # same as self.iq_sweep_data_corr, but also right for iq sweep data loaded from a file
+            iq_sweep_data = cal.remove_cable_delay(self.iq_sweep_freqs,self.iq_sweep_data,self.tau)
+            stream_freqs = np.asarray(self.stream_frequencies)
+            average_data = cal.remove_cable_delay(stream_freqs[np.newaxis,:],average_data,self.tau)
         else:
-            print("No stream data found: unable to plot")
+            iq_sweep_data = self.iq_sweep_data
+        ip = tune_resonators.InteractivePlot(self.iq_sweep_freqs,iq_sweep_data,
+                                              stream_data = average_data,
+                                              retune = False,flags = self.current_flags())
+        self.update_flags(ip.flags)
 
 
     def plot_vna_sweep(self):
@@ -959,7 +961,8 @@ class readout(object):
             if verbose:
                 print("the shape of average_alldata is ",average_alldata.shape)
             average_alldata_array = np.zeros(average_alldata.data.shape,dtype = 'complex')
-            average_alldata_array = average_alldata.data['i']+1j*average_alldata.data['q']
+            # the FPGA (sproc) sums self.downsample samples: divide to make it an average in the same units as the full rate data
+            average_alldata_array = (average_alldata.data['i']+1j*average_alldata.data['q'])/self.downsample
             if self.mode != 'ttl':
                 if self.merge >1:
                     return alldata_array, average_alldata_array
@@ -1165,24 +1168,57 @@ class readout(object):
                 print(resonator.frequency,"Turning resonator on")
    
                     
-    def take_noise_set(self,fine_span = 100e3,stream_time= 60,average_time = 0.1,plot = True,retune = True,filename_suffix = "",downsampling=250):
-        filenames = []
+    def take_noise_set(self,fine_span = 100e3,stream_time= 60,full_rate_time = 1,average_time = 0.1,plot = True,retune = True,filename_suffix = "",downsampling=250):
+        '''
+        Take an iq sweep and stream data and save everything in a new subfolder
+            <data_dir>/<folder_name>/<timestamp>_noise_set<filename_suffix>/
+        containing
+            <timestamp>_iq_sweep.p
+            <timestamp>_stream_downsampled.p  stream_time seconds averaged on the FPGA (self.downsample samples per point)
+            <timestamp>_stream_full_rate.p    the first full_rate_time seconds at the full data rate
+            <timestamp>_resonators.csv        the resonators (tones, flags, normalizing amplitudes)
+        Both streams come from the same acquisition; the full rate file keeps its first full_rate_time seconds.
+        The full rate file needs the raw stream (normal mode with
+        self.average = True and merge > 1); in ttl mode there is no full rate data and that file is skipped.
+        downsampling is only stored with the data in ttl mode, as before.
+        Returns the folder name.
+        '''
+        timestr = time.strftime("%Y%m%d_%H%M%S")
+        folder = os.path.join(self.data_dir, self.folder_name, timestr + "_noise_set" + filename_suffix)
+        os.makedirs(folder, exist_ok = True)
+        print("saving noise set to " + folder)
+        def path(name):
+            return os.path.join(folder, timestr + "_" + name + filename_suffix)
+
         if retune:
             print("Taking tuning iq sweep")
             self.iq_sweep(fine_span,average_time = average_time,plot = False)
             self.retune_resonators()
-        #print("taking gain sweep")
-        #self.iq_sweep(gain_span,plot = False)
-        #filenames.append(self.save_iq_data())
         print("taking iq sweep")
         self.iq_sweep(fine_span,average_time = average_time,plot = False)
-        filenames.append(self.save_iq_data(filename_suffix = filename_suffix))
+        data_io.write_iq_sweep_data(path("iq_sweep") + ".p", self.iq_sweep_freqs, self.iq_sweep_data)
+        data_io.write_resonators_class(path("resonators") + ".csv", self.res_class)
+
         print("taking streaming data")
         self.get_stream_data(stream_time)
-        filenames.append(self.save_stream_data(filename_suffix = filename_suffix,folder_name = "Test", downsampling = downsampling)) # Changed by AnV 01/26/2024
-        self.save_noise_set_filenames(filenames,filename_suffix = filename_suffix)
+        if self.mode == 'ttl':
+            # in ttl mode get_data returns the averaged data (with ttl) and no raw stream
+            data_io.write_stream_data(path("stream_downsampled") + ".p", self.stream_frequencies, self.stream_data,
+                                      ttl_data = self.ttl_data, downsampling = downsampling)
+            print("ttl mode: no full rate data, skipping the full rate file")
+        elif self.average:
+            data_io.write_stream_data(path("stream_downsampled") + ".p", self.stream_frequencies, self.average_data,
+                                      downsampling = self.downsample)
+            n_full_rate = int(full_rate_time*self.data_rate)
+            data_io.write_stream_data(path("stream_full_rate") + ".p", self.stream_frequencies,
+                                      self.stream_data[:n_full_rate], downsampling = 1)
+        else:
+            # no FPGA averaging: only the full rate stream exists, save all of it
+            data_io.write_stream_data(path("stream_full_rate") + ".p", self.stream_frequencies, self.stream_data,
+                                      downsampling = 1)
         if plot:
             self.plot_iq_and_stream()
+        return folder
         
 
     def save_noise_set_filenames(self,filenames,filename_suffix): # AnV
