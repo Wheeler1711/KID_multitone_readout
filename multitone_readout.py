@@ -620,6 +620,33 @@ class readout(object):
         else:
             print("No IQ sweep data found: unable to plot")
 
+    def plot_tone_powers(self, retune = False):
+        '''
+        Like plot_iq_sweep, but the combined data panel shows the tone power of each resonator
+        from the normalizing amplitudes, in dB relative to the median tone (20*log10(amp/median(amp))),
+        plus the resonator frequencies.
+        '''
+        if self.iq_sweep_data is None:
+            print("No IQ sweep data found: unable to plot")
+            return
+        amplitudes = self.normalizing_amplitudes
+        if amplitudes is None:
+            print("No normalizing amplitudes found: run power tuning first")
+            return
+        if len(amplitudes) != self.iq_sweep_data.shape[1]:
+            print("number of normalizing amplitudes (%d) does not match the number of resonators in the iq sweep (%d)"
+                  % (len(amplitudes), self.iq_sweep_data.shape[1]))
+            return
+        tone_power_db = 20*np.log10(amplitudes/np.median(amplitudes))
+        frequencies_mhz = self.iq_sweep_freqs[self.iq_sweep_freqs.shape[0]//2,:]/10**6
+        z = self.iq_sweep_data_corr if self.iq_sweep_data_corr is not None else self.iq_sweep_data
+        ip = tune_resonators.InteractivePlot(self.iq_sweep_freqs, z, retune = retune,
+                                             combined_data = np.column_stack((tone_power_db, frequencies_mhz)),
+                                             combined_data_names = ["Tone power (dB)", "Resonator Frequencies (MHz)"],
+                                             combined_data_format = ["Tone power: {:.2f} dB", "Frequency: {:.3f} MHz"],
+                                             flags = self.current_flags())
+        self.update_flags(ip.flags)
+
     def retune_resonators(self,find_min = False,write_resonator_tones = True):
         if self.res_class.len_use_true() != self.iq_sweep_data.shape[1]:
             print("number of resonators in iq data does not match number of currently"+\
