@@ -1,1 +1,5 @@
 readout_config.toml
+*.py~
+# emacs auto-save and lock files
+\#*#
+.#*
