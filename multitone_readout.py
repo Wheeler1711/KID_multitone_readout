@@ -165,7 +165,7 @@ class readout(object):
         self.res_set = None
         self.power_sweep_iq_data = None
         self.power_sweep_iq_fits = None
-        self.normalizing_amplitudes = None
+        # self.normalizing_amplitudes is a property stored per resonator in self.res_class
         self.pbar_ascii = True
 
         self.folder_name = "" 
@@ -1026,19 +1026,57 @@ class readout(object):
         self.frontend.write_monstop(0)
 
 
+    @property
+    def normalizing_amplitudes(self):
+        '''
+        Relative tone amplitudes of the resonators in use, in the same order as the tones
+        written by write_resonator_tones. Stored per resonator in res_class
+        (resonator.normalizing_amplitude), so save_res_class/load_res_class keep them.
+        None if no resonator in use has a value. Resonators in use without a value
+        (e.g. added after power tuning) get the median of the others.
+        Note: assign a whole array, in-place changes like normalizing_amplitudes[3] *= 2 are lost.
+        '''
+        if self.res_class is None:
+            return None
+        amplitudes = [r.normalizing_amplitude for r in self.res_class.resonators if r.use == True]
+        known = [a for a in amplitudes if a is not None]
+        if len(known) == 0:
+            return None
+        if len(known) < len(amplitudes):
+            fill = float(np.median(known))
+            print("%d resonators in use have no normalizing amplitude, using the median %g"
+                  % (len(amplitudes)-len(known), fill))
+            amplitudes = [fill if a is None else a for a in amplitudes]
+        return np.asarray(amplitudes, dtype = float)
+
+    @normalizing_amplitudes.setter
+    def normalizing_amplitudes(self, amplitudes):
+        in_use = [r for r in self.res_class.resonators if r.use == True] if self.res_class is not None else []
+        if amplitudes is None:
+            for r in in_use:
+                r.normalizing_amplitude = None
+            return
+        amplitudes = np.atleast_1d(np.asarray(amplitudes, dtype = float))
+        if len(amplitudes) != len(in_use):
+            raise ValueError("got %d normalizing amplitudes but %d resonators are in use"
+                             % (len(amplitudes), len(in_use)))
+        for r, a in zip(in_use, amplitudes):
+            r.normalizing_amplitude = float(a)
+
     def write_resonator_tones(self,amplitude = None):
         frequencies = []
         for m in range(len(self.res_class.resonators)):
             if self.res_class.resonators[m].use == True:
                 frequencies.append(self.res_class.resonators[m].frequency-self.lo_freq)
 
+        normalizing_amplitudes = self.normalizing_amplitudes # read once, it is computed from res_class
         if amplitude is not None:
             if np.sum(amplitude)>0.8:
                 amplitude = amplitude/np.sum(amplitude)*0.8
             print("Normalizing tone powers")
             self.set_frequencies(frequencies,amplitude)
-        elif self.normalizing_amplitudes is not None:
-            amplitude = self.normalizing_amplitudes
+        elif normalizing_amplitudes is not None:
+            amplitude = normalizing_amplitudes
             if np.sum(amplitude)>0.8:
                 amplitude = amplitude/np.sum(amplitude)*0.8
             print("Normalizing tone powers")

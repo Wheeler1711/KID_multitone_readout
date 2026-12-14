@@ -13,6 +13,7 @@ class resonator: # not plural
     frequency: float
     use: Optional[bool] = None
     flags: Optional[List[None]] = None
+    normalizing_amplitude: Optional[float] = None # relative tone amplitude from power tuning, None if not tuned
 
 @dataclass()
 class resonators_class: # plural

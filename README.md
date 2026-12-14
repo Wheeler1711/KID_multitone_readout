@@ -48,8 +48,7 @@ If you need to restart the code you can get back to the same setting using the f
 ```
 import multitone_readout as mr
 readout = mr.readout()
-readout.load_res_class()
-readout.normalizing_amplitudes = np.load("normalizing_amplitudes.npy")
+readout.load_res_class() # also restores the normalizing amplitudes from power tuning
 readout.write_resonator_tones()
 readout.iq_sweep()
 readout.retune_resonators(find_min = True)
@@ -300,8 +299,6 @@ plot show current res_class
 choosable non-linearity parameter tune_powers()
 
 instruction on plot for tune_powers()
-
-normalizing_amplitudes to res_class
 
 in polcal.BeamMapSingleGridAngle(): home_xy == True -> Setting leaves the code hanging sometimes 
 

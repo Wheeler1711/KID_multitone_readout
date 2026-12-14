@@ -100,7 +100,7 @@ def write_resonators_class(output_filename,res_class):
     with open(output_filename,'w') as f:
         # write header
         line = "#"
-        for field in fields(res_class.resonators[0]):
+        for field in fields(resonator_class.resonator):
             line += field.name+","
         line = line[:-1] # strip last comma
         f.write(line+"\n")
@@ -115,39 +115,46 @@ def write_resonators_class(output_filename,res_class):
             line = line[:-1] # strip last comma
             f.write(line+"\n")
 
+def _parse_resonator_field(field, value_str):
+    '''convert one csv entry back to the type of a resonator field'''
+    if 'List' in str(field.type): # flags written as ['a'|'b'], [] or None
+        inner = value_str.strip()
+        if inner in ("", "None", "[]"):
+            return []
+        inner = inner[1:-1] if inner.startswith("[") and inner.endswith("]") else inner
+        return [item.strip().strip("'\"") for item in inner.split("|") if item.strip()]
+    if value_str in ("", "None"):
+        return None
+    if 'bool' in str(field.type):
+        return value_str == "True"
+    if 'float' in str(field.type):
+        return float(value_str)
+    print("type "+str(field.type)+ " not recognized")
+    return value_str
+
 def read_resonators_class(input_filename):
+    '''
+    Read a resonators csv written by write_resonators_class.
+    Columns are matched by the header names, so files written before a field was
+    added still load (the missing field gets its default).
+    '''
     res_class = resonator_class.resonators_class([])
+    resonator_fields = {field.name: field for field in fields(resonator_class.resonator)}
+    field_names = [field.name for field in fields(resonator_class.resonator)] # used if there is no header
     with open(input_filename,'r') as f:
-        print("hello")
-        raw_lines = [raw_line.strip() for raw_line in f.readlines()]
-        print(raw_lines)
-        for line in raw_lines:
-            print(line)
-            if line[0] == "#": #header:
-                field_names = []
-                split = line[1:].split(",")
-                for split in line[1:].split(","):
-                    field_names.append(split)
-            else:
-                split = line.split(",")
-                res_class.resonators.append(resonator_class.resonator(split[0]))# frequency required
-                for k,field in enumerate(fields(res_class.resonators[-1])):
-                    if 'float' in str(field.type):
-                        setattr(res_class.resonators[-1],field.name,float(split[k])) 
-                    elif 'bool' in str(field.type):
-                        if split[k] == "True":
-                            setattr(res_class.resonators[-1],field.name,True)
-                        else:
-                            setattr(res_class.resonators[-1],field.name,False)
-                    elif 'List' in str(field.type):
-                        list_str = split[k].replace("|",",")
-                        #print(list_str)
-                        list_of_strings = []
-                        if "," in list_str:
-                            for string in list_str[1:-1].split(","):# strip brackets
-                                list_of_strings.append(string[1:-1])# strip '
-                                #print(list_of_strings)
-                        setattr(res_class.resonators[-1],field.name,list_of_strings)
-                    else:
-                        print("type "+str(field.type)+ " not recognized")
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            if line[0] == "#": #header
+                field_names = line[1:].split(",")
+                unknown = [name for name in field_names if name not in resonator_fields]
+                if unknown:
+                    print("ignoring unknown columns in "+input_filename+": "+", ".join(unknown))
+                continue
+            values = {}
+            for name, value_str in zip(field_names, line.split(",")):
+                if name in resonator_fields:
+                    values[name] = _parse_resonator_field(resonator_fields[name], value_str)
+            res_class.resonators.append(resonator_class.resonator(**values))
     return res_class
