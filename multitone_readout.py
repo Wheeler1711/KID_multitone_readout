@@ -1317,6 +1317,26 @@ class readout(object):
             self.power_sweep_iq_data[:,:,k] = self.iq_sweep_data
             self.power_sweep_iq_freqs[:,:,k] = self.iq_sweep_freqs
             
+    @staticmethod
+    def remove_cable_delay_from_fit(fit, tau):
+        '''
+        Express a nonlinear IQ fit (submm Fit) in the cable delay corrected frame,
+        z_corr = z*exp(2j*pi*f*tau), the same correction as cal.remove_cable_delay.
+        The model is identical in both frames: only (i0, q0) rotate by exp(2j*pi*f0*tau) and tau becomes 0,
+        so fr, Qr, amp, phi, a, Qi, Qc and chi squared are unchanged.
+        '''
+        def convert(res):
+            rotated = (res.i0 + 1j*res.q0)*np.exp(2j*np.pi*res.f0*tau)
+            return res._replace(i0 = rotated.real, q0 = rotated.imag, tau = 0.0)
+
+        result = convert(fit.result)
+        popt = np.array(fit.popt, dtype = float)
+        popt[5], popt[6], popt[7] = result.i0, result.q0, 0.0
+        # the guess was evaluated with the fixed tau, so convert it with that tau too
+        guess = None if fit.guess is None else convert(fit.guess._replace(tau = tau))
+        return fit._replace(result = result, guess = guess, popt = popt,
+                            z_data = fit.z_data*np.exp(2j*np.pi*fit.f_data*tau))
+
     def fit_iq_sweep(self,plot = True):
         if self.iq_sweep_data is not None:
             if self.res_class is not None:
@@ -1326,11 +1346,19 @@ class readout(object):
             else:
                 center_freqs = None
 
+            # fit the raw data with tau fixed (the fitter's starting guess is most robust there),
+            # then express the fits in the cable delay corrected frame: same fr, Qr, a, Qi, Qc, only
+            # i0, q0 rotate and tau becomes 0, so plot_iq_sweep_fits shows the corrected data
+            # (identical to self.iq_sweep_data_corr)
             self.res_set = res_fit.fit_nonlinear_iq_multi(self.iq_sweep_freqs,
                                                                    self.iq_sweep_data,
                                                                    tau = self.tau,
                                                                    center_freqs = np.asarray(center_freqs),
                                                                    fit_overlap = 1/3.)
+            if self.tau is not None:
+                corrected_fits = [self.remove_cable_delay_from_fit(self.res_set._fit_results[result], self.tau)
+                                  for result in self.res_set]
+                self.res_set = res_fit.ResSet(res_fits = corrected_fits, verbose = False)
             if plot:
                 self.plot_iq_sweep_fits()
         else:
