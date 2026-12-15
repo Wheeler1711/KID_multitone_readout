@@ -50,6 +50,11 @@ DEFAULT_CONFIG = {
     "bluefors_tc_ip": "", # Bluefors temperature controller, "" for none (e.g. "169.254.174.7")
     "bluefors_tc_channel": 7, # thermometer channel read by readout.bath_temperature_controller.get_temp()
     "bluefors_tc_heater": 4, # heater used by readout.bath_temperature_controller.set_temp()
+    "cryocon_address": "", # Cryo-con 22C blackbody temperature controller, "" for none
+                           # (e.g. "GPIB0::12::INSTR", "/dev/ttyUSB0" or an IP address)
+    "cryocon_channel": "A", # input read by readout.BB_temperature_controller.get_temp()
+    "cryocon_loop": 1, # control loop set by readout.BB_temperature_controller.set_temp()
+    "cryocon_max_temp": 0, # set_temp() refuses setpoints above this (K), 0 for no limit
 }
 DEFAULT_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "readout_config.toml")
 
@@ -150,7 +155,13 @@ class readout(object):
             self.bath_temperature_controller = bluefors_tc.temp_control(self.config["bluefors_tc_ip"],
                                                                    channel = self.config["bluefors_tc_channel"],
                                                                    heater = self.config["bluefors_tc_heater"])
-        #self.BB = cc.temp_control()
+        self.BB_temperature_controller = None
+        if self.config["cryocon_address"]:
+            from submm.instruments import cryocon22C
+            self.BB_temperature_controller = cryocon22C.temp_control(self.config["cryocon_address"],
+                                                                     channel = self.config["cryocon_channel"],
+                                                                     loop = self.config["cryocon_loop"],
+                                                                     max_temp = self.config["cryocon_max_temp"] or None)
         self.res_class = res_class.resonators_class([])
         self.vna_data = None
         self.tau = 4377*10**-9
@@ -1021,6 +1032,8 @@ class readout(object):
         for attenuator in (self.input_attenuator, self.output_attenuator):
             if attenuator is not None and hasattr(attenuator, "close"):
                 attenuator.close()
+        if self.BB_temperature_controller is not None:
+            self.BB_temperature_controller.close()
         self.dataif.close()
         self.ctrlif.close()
 
