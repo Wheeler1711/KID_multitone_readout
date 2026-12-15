@@ -158,3 +158,44 @@ def read_resonators_class(input_filename):
                     values[name] = _parse_resonator_field(resonator_fields[name], value_str)
             res_class.resonators.append(resonator_class.resonator(**values))
     return res_class
+
+
+def _toml_value(value):
+    '''TOML text for a str, bool, int, float (nan/inf too) or list of those'''
+    if isinstance(value, bool) or isinstance(value, np.bool_):
+        return "true" if value else "false"
+    if isinstance(value, (int, np.integer)):
+        return str(int(value))
+    if isinstance(value, (float, np.floating)):
+        value = float(value)
+        if np.isnan(value):
+            return "nan"
+        if np.isinf(value):
+            return "inf" if value > 0 else "-inf"
+        return repr(value)
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    text = str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return '"' + text + '"'
+
+def write_metadata_toml(output_filename, metadata):
+    '''
+    Write metadata = {table name: {key: value}} as a TOML file (read it back with read_metadata_toml).
+    Keys with value None are written as comments since TOML has no null.
+    '''
+    lines = []
+    for table, entries in metadata.items():
+        lines.append("[" + table + "]")
+        for key, value in entries.items():
+            if value is None:
+                lines.append("# " + key + " = (none)")
+            else:
+                lines.append(key + " = " + _toml_value(value))
+        lines.append("")
+    with open(output_filename, "w") as f:
+        f.write("\n".join(lines))
+
+def read_metadata_toml(input_filename):
+    import tomllib
+    with open(input_filename, "rb") as f:
+        return tomllib.load(f)

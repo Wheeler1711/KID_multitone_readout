@@ -8,6 +8,7 @@ import qsghw.core.packetparser as packetparser
 #import packetparser as packetparser # This is for begugging only! 
 import qsghw.core.interfaces as interfaces
 import time
+import subprocess
 #from submm.instruments import hp83732a as hp
 #from submm.instruments import BNC845 as bnc
 #from submm.instruments import anritsu_mg3691a as an
@@ -1181,6 +1182,88 @@ class readout(object):
                 print(resonator.frequency,"Turning resonator on")
    
                     
+    def measure_temperatures(self):
+        '''
+        Temperatures and setpoints of the bath (Bluefors) and blackbody (Cryo-con) controllers, those that are
+        configured. A reading that fails is recorded as its error message instead of stopping the measurement.
+        '''
+        def read(function):
+            try:
+                return function()
+            except Exception as e:
+                return "error: %r" % e
+        temps = {}
+        tc = self.bath_temperature_controller
+        if tc is not None:
+            def heater_settings():
+                heaters = tc.get_heaters()
+                matching = [h for h in heaters if h.get("heater_nr") == tc.heater]
+                return matching[0] if matching else heaters[tc.heater - 1]
+            heater = read(heater_settings)
+            temps["bath_temperature_controller"] = {
+                "channel": tc.channel,
+                "temperature_K": read(tc.get_temp),
+                "heater": tc.heater,
+                "heater_active": heater.get("active") if isinstance(heater, dict) else heater,
+                "setpoint_K": heater.get("setpoint") if isinstance(heater, dict) else heater,
+                "heater_power_W": heater.get("power") if isinstance(heater, dict) else heater}
+        bb = self.BB_temperature_controller
+        if bb is not None:
+            temps["BB_temperature_controller"] = {
+                "channel": bb.channel,
+                "temperature_K": read(bb.get_temp),
+                "loop": bb.loop,
+                "setpoint_K": read(bb.get_set_temp),
+                "heater_output_percent": read(bb.get_heater_output)}
+        return temps
+
+    def get_metadata(self):
+        '''readout settings (things that can be measured or reconfigured) as {table: {key: value}} for a TOML file'''
+        def attenuation(attenuator):
+            if attenuator is None:
+                return None
+            try:
+                return attenuator.get_attenuation()
+            except Exception as e:
+                return "error: %r" % e
+        def git_version():
+            here = os.path.dirname(os.path.abspath(__file__))
+            try:
+                commit = subprocess.run(["git", "-C", here, "rev-parse", "--short", "HEAD"], capture_output = True,
+                                        text = True, timeout = 5).stdout.strip()
+                dirty = subprocess.run(["git", "-C", here, "status", "--porcelain", "-uno"], capture_output = True,
+                                       text = True, timeout = 5).stdout.strip()
+                return commit + ("-modified" if dirty else "")
+            except Exception:
+                return None
+        real_freq_list = getattr(self, "real_freq_list", None)
+        n_tones = len(real_freq_list) if real_freq_list is not None else 0
+        return {
+            "readout": {
+                "ctrl": self.ctrl,
+                "mode": self.mode,
+                "average": self.average,
+                "lo_freq_Hz": self.lo_freq,
+                "n_tones": n_tones,
+                "adc_sample_rate_Hz": getattr(self, "samplerate", None),
+                "data_rate_Hz": self.data_rate, # full rate stream samples per second per tone
+                "downsample": self.downsample, # samples averaged on the FPGA
+                "downsampled_rate_Hz": self.data_rate/self.downsample,
+                "merge": self.merge,
+                "frontend_output": self.output,
+                "cable_delay_tau_s": self.tau,
+                "data_dir": self.data_dir,
+                "folder_name": self.folder_name,
+                "software_version": git_version(),
+            },
+            "attenuators": {
+                "input_attenuator_serial": self.config["input_attenuator_serial"],
+                "input_attenuation_dB": attenuation(self.input_attenuator),
+                "output_attenuator_serial": self.config["output_attenuator_serial"],
+                "output_attenuation_dB": attenuation(self.output_attenuator),
+            },
+        }
+
     def take_noise_set(self,fine_span = 100e3,stream_time= 60,full_rate_time = 1,average_time = 0.1,plot = True,retune = True,filename_suffix = "",downsampling=250):
         '''
         Take an iq sweep and stream data and save everything in a new subfolder
@@ -1190,6 +1273,8 @@ class readout(object):
             <timestamp>_stream_downsampled.p  stream_time seconds averaged on the FPGA (self.downsample samples per point)
             <timestamp>_stream_full_rate.p    the first full_rate_time seconds at the full data rate
             <timestamp>_resonators.csv        the resonators (tones, flags, normalizing amplitudes)
+            <timestamp>_metadata.toml         readout settings, attenuations, and bath/blackbody temperatures and
+                                              setpoints at the start and end (see get_metadata, measure_temperatures)
         Both streams come from the same acquisition; the full rate file keeps its first full_rate_time seconds.
         The full rate file needs the raw stream (normal mode with
         self.average = True and merge > 1); in ttl mode there is no full rate data and that file is skipped.
@@ -1202,6 +1287,7 @@ class readout(object):
         print("saving noise set to " + folder)
         def path(name):
             return os.path.join(folder, timestr + "_" + name + filename_suffix)
+        temperatures_start = self.measure_temperatures()
 
         if retune:
             print("Taking tuning iq sweep")
@@ -1213,7 +1299,9 @@ class readout(object):
         data_io.write_resonators_class(path("resonators") + ".csv", self.res_class)
 
         print("taking streaming data")
+        stream_start = time.time()
         self.get_stream_data(stream_time)
+        stream_end = time.time()
         if self.mode == 'ttl':
             # in ttl mode get_data returns the averaged data (with ttl) and no raw stream
             data_io.write_stream_data(path("stream_downsampled") + ".p", self.stream_frequencies, self.stream_data,
@@ -1229,6 +1317,34 @@ class readout(object):
             # no FPGA averaging: only the full rate stream exists, save all of it
             data_io.write_stream_data(path("stream_full_rate") + ".p", self.stream_frequencies, self.stream_data,
                                       downsampling = 1)
+
+        temperatures_end = self.measure_temperatures()
+        metadata = {"noise_set": {
+            "timestamp": timestr,
+            "filename_suffix": filename_suffix,
+            "fine_span_Hz": fine_span,
+            "iq_sweep_points": self.iq_sweep_freqs.shape[0],
+            "iq_sweep_average_time_s": average_time,
+            "retune": retune,
+            "stream_time_requested_s": stream_time,
+            "full_rate_time_requested_s": full_rate_time,
+            "stream_start": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stream_start)),
+            "stream_acquisition_duration_s": stream_end - stream_start,
+            "stream_downsampled_points": self.stream_data.shape[0] if self.mode == 'ttl' else
+                                         (self.average_data.shape[0] if self.average else 0),
+            "stream_full_rate_points": 0 if self.mode == 'ttl' else
+                                       (min(int(full_rate_time*self.data_rate), self.stream_data.shape[0])
+                                        if self.average else self.stream_data.shape[0]),
+            "ttl_downsampling": downsampling if self.mode == 'ttl' else None,
+        }}
+        metadata.update(self.get_metadata())
+        for name, values in temperatures_start.items():
+            metadata[name] = {key + ("" if key in ("channel", "heater", "loop") else "_start"): value
+                              for key, value in values.items()}
+            metadata[name].update({key + "_end": value for key, value in temperatures_end.get(name, {}).items()
+                                   if key not in ("channel", "heater", "loop")})
+        data_io.write_metadata_toml(path("metadata") + ".toml", metadata)
+
         if plot:
             self.plot_iq_and_stream()
         return folder
