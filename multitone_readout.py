@@ -1422,7 +1422,7 @@ class readout(object):
             print("waiting for %s: %.4f K, setpoint %.4f K (%d s)" % (name, temp, setpoint, now - start))
             time.sleep(poll_time)
 
-    def temp_noise_sweep(self, tone_powers = (0,), bath_temperatures = None, bb_temperatures = None,
+    def temp_noise_sweep(self, attn_powers = (0,), bath_temperatures = None, bb_temperatures = None,
                          input_attenuation = None, output_attenuation = None, max_attenuation = 63,
                          bath_tolerance = 0.002, bath_settle_time = 300,
                          bb_tolerance = 0.1, bb_settle_time = 600, settle_timeout = 3600,
@@ -1431,7 +1431,7 @@ class readout(object):
                          **noise_set_kwargs):
         '''
         Take a noise set (take_noise_set) at every combination of
-            tone_powers:       dB relative to the current tone power, e.g. [0, -3, -6]. Changes fastest.
+            attn_powers:       dB relative to the current tone power, e.g. [0, -3, -6]. Changes fastest.
                                Lowering the tone power by x dB raises the input attenuation by x dB and lowers
                                the output attenuation by x dB, so the power reaching the readout stays the same.
             bath_temperatures: K, set on readout.bath_temperature_controller. None = leave the bath alone.
@@ -1455,7 +1455,7 @@ class readout(object):
         noise_set_kwargs go to take_noise_set (stream_time, full_rate_time, fine_span, average_time, ...).
         Returns the list of noise set folders.
         '''
-        tone_powers = list(tone_powers)
+        attn_powers = list(attn_powers)
         bath_list = [None] if bath_temperatures is None else list(bath_temperatures)
         bb_list = [None] if bb_temperatures is None else list(bb_temperatures)
         if bath_temperatures is not None and self.bath_temperature_controller is None:
@@ -1468,15 +1468,15 @@ class readout(object):
             input_attenuation = self.input_attenuator.get_attenuation()
         if output_attenuation is None:
             output_attenuation = self.output_attenuator.get_attenuation()
-        for power in tone_powers:
+        for power in attn_powers:
             for name, attn in (("input", input_attenuation - power), ("output", output_attenuation + power)):
                 if not 0 <= attn <= max_attenuation:
                     raise ValueError("tone power %g dB needs %s attenuation %g dB, outside 0 to %g dB "
                                      "(starting from input %g dB, output %g dB)" %
                                      (power, name, attn, max_attenuation, input_attenuation, output_attenuation))
-        n_points = len(tone_powers)*len(bath_list)*len(bb_list)
+        n_points = len(attn_powers)*len(bath_list)*len(bb_list)
         print("temp_noise_sweep: %d tone powers x %d bath x %d blackbody = %d noise sets" %
-              (len(tone_powers), len(bath_list), len(bb_list), n_points))
+              (len(attn_powers), len(bath_list), len(bb_list), n_points))
 
         timestr = time.strftime("%Y%m%d_%H%M%S")
         original_folder_name = self.folder_name
@@ -1511,7 +1511,7 @@ class readout(object):
                         self.output_attenuator.set_attenuation(output_attenuation)
                         self.iq_sweep(wide_retune_span, npts = wide_retune_npts, plot = False)
                         self.retune_resonators(interactive = False,find_min = True)
-                    for power in tone_powers:
+                    for power in attn_powers:
                         n += 1
                         self.input_attenuator.set_attenuation(input_attenuation - power)
                         self.output_attenuator.set_attenuation(output_attenuation + power)
@@ -1537,7 +1537,7 @@ class readout(object):
             if points:
                 data_io.write_metadata_toml(os.path.join(sweep_dir, timestr + "_temp_noise_sweep" + sweep_name + ".toml"), {
                     "temp_noise_sweep": {
-                        "tone_powers_dB": tone_powers,
+                        "attn_powers_dB": attn_powers,
                         "bath_temperatures_K": [] if bath_temperatures is None else list(bath_temperatures),
                         "bb_temperatures_K": [] if bb_temperatures is None else list(bb_temperatures),
                         "input_attenuation_at_0dB": input_attenuation,
@@ -1550,7 +1550,7 @@ class readout(object):
                     "points": {
                         "bb_temperature_K": [p[0] if p[0] is not None else float("nan") for p in points],
                         "bath_temperature_K": [p[1] if p[1] is not None else float("nan") for p in points],
-                        "tone_power_dB": [p[2] for p in points],
+                        "attn_power_dB": [p[2] for p in points],
                         "noise_set": [p[3] for p in points]}})
         return folders
         
