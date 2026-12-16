@@ -56,6 +56,7 @@ DEFAULT_CONFIG = {
     "cryocon_channel": "A", # input read by readout.BB_temperature_controller.get_temp()
     "cryocon_loop": 1, # control loop set by readout.BB_temperature_controller.set_temp()
     "cryocon_max_temp": 0, # set_temp() refuses setpoints above this (K), 0 for no limit
+    "compressor_ip": "", # Cryomech CPA compressor (pulse tube) on Modbus TCP, "" for none (e.g. "169.254.174.10")
 }
 DEFAULT_CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "readout_config.toml")
 
@@ -156,6 +157,10 @@ class readout(object):
             self.bath_temperature_controller = bluefors_tc.temp_control(self.config["bluefors_tc_ip"],
                                                                    channel = self.config["bluefors_tc_channel"],
                                                                    heater = self.config["bluefors_tc_heater"])
+        self.compressor = None
+        if self.config["compressor_ip"]:
+            from submm.instruments import cryomech_cpa
+            self.compressor = cryomech_cpa.compressor(self.config["compressor_ip"]) # connects on each command
         self.BB_temperature_controller = None
         if self.config["cryocon_address"]:
             from submm.instruments import cryocon22C
@@ -1226,6 +1231,15 @@ class readout(object):
                 "loop": bb.loop,
                 "setpoint_K": read(bb.get_set_temp),
                 "heater_output_percent": read(bb.get_heater_output)}
+        if self.compressor is not None:
+            data = read(self.compressor.get_data)
+            if isinstance(data, dict):
+                temps["compressor"] = {key: data[key] for key in
+                                       ("operating_state_name", "compressor_on", "warning_state", "alarm_state",
+                                        "helium_temp", "coolant_in_temp", "coolant_out_temp", "high_pressure",
+                                        "low_pressure", "motor_current", "temperature_unit", "pressure_unit")}
+            else:
+                temps["compressor"] = {"error": data}
         return temps
 
     def get_metadata(self):
@@ -1275,7 +1289,8 @@ class readout(object):
             },
         }
 
-    def take_noise_set(self,fine_span = 100e3,stream_time= 60,full_rate_time = 1,average_time = 0.1,plot = True,retune = False,filename_suffix = "",downsampling=250):
+    def take_noise_set(self,fine_span = 100e3,stream_time= 60,full_rate_time = 1,average_time = 0.1,plot = True,retune = False,filename_suffix = "",downsampling=250,
+                       compressor_off = False,compressor_off_wait = 10):
         '''
         Take an iq sweep and stream data and save everything in a new subfolder
             <data_dir>/<folder_name>/<timestamp>_noise_set<filename_suffix>/
@@ -1290,6 +1305,9 @@ class readout(object):
         The full rate file needs the raw stream (normal mode with
         self.average = True and merge > 1); in ttl mode there is no full rate data and that file is skipped.
         downsampling is only stored with the data in ttl mode, as before.
+        compressor_off: stop the compressor (readout.compressor) for the stream only, wait compressor_off_wait s
+        after it has stopped for the vibrations to die down, and turn it back on after the stream (also if the
+        stream fails). The iq sweep is taken with the compressor running.
         Returns the folder name.
         '''
         timestr = time.strftime("%Y%m%d_%H%M%S")
@@ -1310,9 +1328,21 @@ class readout(object):
         data_io.write_resonators_class(path("resonators") + ".csv", self.res_class)
 
         print("taking streaming data")
-        stream_start = time.time()
-        self.get_stream_data(stream_time)
-        stream_end = time.time()
+        if compressor_off:
+            if self.compressor is None:
+                raise ValueError("compressor_off = True but there is no compressor (compressor_ip in the config)")
+            print("turning the compressor off")
+            if not self.compressor.turn_off(wait = True):
+                print("Warning: the compressor did not report stopped; streaming anyway")
+            time.sleep(compressor_off_wait)
+        try:
+            stream_start = time.time()
+            self.get_stream_data(stream_time)
+            stream_end = time.time()
+        finally:
+            if compressor_off:
+                print("turning the compressor back on")
+                self.compressor.turn_on()
         if self.mode == 'ttl':
             # in ttl mode get_data returns the averaged data (with ttl) and no raw stream
             data_io.write_stream_data(path("stream_downsampled") + ".p", self.stream_frequencies, self.stream_data,
@@ -1347,13 +1377,15 @@ class readout(object):
                                        (min(int(full_rate_time*self.data_rate), self.stream_data.shape[0])
                                         if self.average else self.stream_data.shape[0]),
             "ttl_downsampling": downsampling if self.mode == 'ttl' else None,
+            "compressor_off_during_stream": compressor_off,
+            "compressor_off_wait_s": compressor_off_wait if compressor_off else None,
         }}
         metadata.update(self.get_metadata())
         for name, values in temperatures_start.items():
-            metadata[name] = {key + ("" if key in ("channel", "heater", "loop") else "_start"): value
-                              for key, value in values.items()}
+            fixed = ("channel", "heater", "loop", "temperature_unit", "pressure_unit")
+            metadata[name] = {key + ("" if key in fixed else "_start"): value for key, value in values.items()}
             metadata[name].update({key + "_end": value for key, value in temperatures_end.get(name, {}).items()
-                                   if key not in ("channel", "heater", "loop")})
+                                   if key not in fixed})
         data_io.write_metadata_toml(path("metadata") + ".toml", metadata)
 
         if plot:

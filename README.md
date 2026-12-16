@@ -242,6 +242,15 @@ readout.BB_temperature_controller.turn_heater_off()    # STOP
 ```
 `set_temp` refuses setpoints above `cryocon_max_temp` when it is not 0.
 
+# Cryomech compressor (pulse tube)
+The CPA compressor is controlled over Modbus TCP (port 502). Its IP is set on its front panel (169.254.174.10, on the link-local network of `eno2np1`, see the Bluefors section). Set `compressor_ip` in `readout_config.toml`, then:
+```
+readout.compressor.get_data()   # state, helium/coolant/oil temperatures, pressures, motor current, hours
+readout.compressor.turn_off(wait = True)
+readout.compressor.turn_on(wait = True)
+readout.take_noise_set(compressor_off = True)   # stream with the compressor off, turned back on afterwards
+```
+
 # Remote view of Linux using RealVNC Viewer (Windows Powershell)
 ```
 vncserver -geometry 1800x1000 :3

@@ -16,3 +16,4 @@ cryocon_address = "192.168.1.5"  # Cryo-con 22C blackbody controller, "" for non
 cryocon_channel = "A"  # input for readout.BB_temperature_controller.get_temp()
 cryocon_loop = 1  # control loop for readout.BB_temperature_controller.set_temp()
 cryocon_max_temp = 0  # refuse setpoints above this (K), 0 for no limit
+compressor_ip = ""  # Cryomech CPA compressor (Modbus TCP), "" for none (e.g. "169.254.174.10")
