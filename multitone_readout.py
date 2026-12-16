@@ -1427,7 +1427,8 @@ class readout(object):
                          bath_tolerance = 0.002, bath_settle_time = 300,
                          bb_tolerance = 0.1, bb_settle_time = 600, settle_timeout = 3600,
                          sweep_name = "", retune = False, plot = False,
-                         wide_retune_span = 1e6, wide_retune_npts = 201, **noise_set_kwargs):
+                         wide_retune_span = 1e6, wide_retune_npts = 201, skip_first_settle = False,
+                         **noise_set_kwargs):
         '''
         Take a noise set (take_noise_set) at every combination of
             tone_powers:       dB relative to the current tone power, e.g. [0, -3, -6]. Changes fastest.
@@ -1448,6 +1449,9 @@ class readout(object):
         retune: before each noise set, take a tuning iq sweep and retune the tones in the interactive window
         (blocks until you close it). Default False.
         plot: plot each noise set (blocks until the window is closed). Default False, so the sweep runs unattended.
+        skip_first_settle: for the first point only, don't wait the settle times; it still waits until the
+        temperatures are within tolerance (immediate if they are already there). Use it when the bath and blackbody
+        are already sitting at the first temperatures.
         noise_set_kwargs go to take_noise_set (stream_time, full_rate_time, fine_span, average_time, ...).
         Returns the list of noise set folders.
         '''
@@ -1480,6 +1484,7 @@ class readout(object):
         folders = []
         points = []
         n = 0
+        first_point = skip_first_settle
         try:
             self.folder_name = sweep_folder_name
             for bb_temp in bb_list:
@@ -1488,14 +1493,17 @@ class readout(object):
                     self.BB_temperature_controller.set_temp(bb_temp)
                     self.BB_temperature_controller.turn_heater_on()
                     self.wait_for_temperature(self.BB_temperature_controller, bb_temp, bb_tolerance,
-                                              bb_settle_time, settle_timeout, name = "blackbody")
+                                              0 if first_point else bb_settle_time, settle_timeout,
+                                              name = "blackbody")
                 for bath_temp in bath_list:
                     if bath_temp is not None:
                         print("setting bath to %g K" % bath_temp)
                         self.bath_temperature_controller.set_temp(bath_temp)
                         self.bath_temperature_controller.turn_heater_on()
                         self.wait_for_temperature(self.bath_temperature_controller, bath_temp, bath_tolerance,
-                                                  bath_settle_time, settle_timeout, name = "bath")
+                                                  0 if first_point else bath_settle_time, settle_timeout,
+                                                  name = "bath")
+                    first_point = False
                     if (bath_temp is not None or bb_temp is not None) and wide_retune_span:
                         # the resonances move with temperature: find them again on a wide sweep at tone power 0
                         print("retuning on a %g kHz wide iq sweep" % (wide_retune_span/1e3))
@@ -1537,7 +1545,8 @@ class readout(object):
                         "points_planned": n_points,
                         "points_taken": len(points),
                         "wide_retune_span_Hz": wide_retune_span if wide_retune_span else 0,
-                        "interactive_retune": retune},
+                        "interactive_retune": retune,
+                        "skip_first_settle": skip_first_settle},
                     "points": {
                         "bb_temperature_K": [p[0] if p[0] is not None else float("nan") for p in points],
                         "bath_temperature_K": [p[1] if p[1] is not None else float("nan") for p in points],
