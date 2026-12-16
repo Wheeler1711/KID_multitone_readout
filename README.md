@@ -225,10 +225,11 @@ readout.bath_temperature_controller.get_heaters()    # settings of all heaters
 Heaters 1-3 are the heat switches and the still heater. The driver refuses to change them unless `allow_fridge_heaters = True` is passed.
 
 # Cryo-con 22C temperature controller (blackbody)
-The blackbody temperature is read and controlled by a Cryo-con 22C. Set `cryocon_address` in `readout_config.toml` to how it is connected:
+The blackbody temperature is read and controlled by a Cryo-con 22C. It is on Ethernet at 192.168.1.5 (port 5000), on the same switch as `eno2np1` (192.168.0.20/20), and that is the default `cryocon_address`. Check it with `ping 192.168.1.5`. If it can't be reached when the readout starts, the readout prints a warning and `BB_temperature_controller` is None.
+
+Other connections, set with `cryocon_address` in `readout_config.toml` (`""` for none):
 - GPIB: `"GPIB0::12::INSTR"` (needs a GPIB adapter on this computer)
 - USB: the serial port it shows up as, e.g. `"/dev/ttyUSB0"` (check with `ls -l /dev/serial/by-id/`). The baud rate is 9600, which must match the setting on the instrument.
-- Ethernet: its IP address, e.g. `"192.168.0.50"` (port 5000)
 
 Then in python:
 ```

@@ -51,8 +51,8 @@ DEFAULT_CONFIG = {
     "bluefors_tc_ip": "", # Bluefors temperature controller, "" for none (e.g. "169.254.174.7")
     "bluefors_tc_channel": 7, # thermometer channel read by readout.bath_temperature_controller.get_temp()
     "bluefors_tc_heater": 4, # heater used by readout.bath_temperature_controller.set_temp()
-    "cryocon_address": "", # Cryo-con 22C blackbody temperature controller, "" for none
-                           # (e.g. "GPIB0::12::INSTR", "/dev/ttyUSB0" or an IP address)
+    "cryocon_address": "192.168.1.5", # Cryo-con 22C blackbody temperature controller, "" for none
+                                      # (an IP address, "GPIB0::12::INSTR" or "/dev/ttyUSB0")
     "cryocon_channel": "A", # input read by readout.BB_temperature_controller.get_temp()
     "cryocon_loop": 1, # control loop set by readout.BB_temperature_controller.set_temp()
     "cryocon_max_temp": 0, # set_temp() refuses setpoints above this (K), 0 for no limit
@@ -159,10 +159,14 @@ class readout(object):
         self.BB_temperature_controller = None
         if self.config["cryocon_address"]:
             from submm.instruments import cryocon22C
-            self.BB_temperature_controller = cryocon22C.temp_control(self.config["cryocon_address"],
-                                                                     channel = self.config["cryocon_channel"],
-                                                                     loop = self.config["cryocon_loop"],
-                                                                     max_temp = self.config["cryocon_max_temp"] or None)
+            try:
+                self.BB_temperature_controller = cryocon22C.temp_control(self.config["cryocon_address"],
+                                                                         channel = self.config["cryocon_channel"],
+                                                                         loop = self.config["cryocon_loop"],
+                                                                         max_temp = self.config["cryocon_max_temp"] or None)
+            except Exception as e: # e.g. turned off: start the readout anyway
+                print("Warning: could not connect to the Cryo-con at %s (%r): BB_temperature_controller = None"
+                      % (self.config["cryocon_address"], e))
         self.res_class = res_class.resonators_class([])
         self.vna_data = None
         self.tau = 4377*10**-9
@@ -659,7 +663,12 @@ class readout(object):
                                              flags = self.current_flags())
         self.update_flags(ip.flags)
 
-    def retune_resonators(self,find_min = False,write_resonator_tones = True):
+    def retune_resonators(self,find_min = False,write_resonator_tones = True,interactive = True):
+        '''
+        Move the tones to the resonances in the last iq sweep: the max of dI/dQ (or the minimum with find_min).
+        interactive: check/override them in the tuning window (blocks until it is closed); False picks them
+        automatically.
+        '''
         if self.res_class.len_use_true() != self.iq_sweep_data.shape[1]:
             print("number of resonators in iq data does not match number of currently"+\
                   "active resonator cannot retune because iq information is ambiguous")
@@ -672,9 +681,11 @@ class readout(object):
         #    else:
         #        return
         if self.iq_sweep_data_corr is not None:
-            new_frequencies = tune_resonators.tune_kids(self.iq_sweep_freqs,self.iq_sweep_data_corr,find_min = find_min)
+            new_frequencies = tune_resonators.tune_kids(self.iq_sweep_freqs,self.iq_sweep_data_corr,find_min = find_min,
+                                                        interactive = interactive)
         else:
-            new_frequencies = tune_resonators.tune_kids(self.iq_sweep_freqs,self.iq_sweep_data,find_min = find_min)
+            new_frequencies = tune_resonators.tune_kids(self.iq_sweep_freqs,self.iq_sweep_data,find_min = find_min,
+                                                        interactive = interactive)
         if self.res_class.len_use_true() == self.iq_sweep_data.shape[1]:
             # change freqeuncies in resonator class
             new_frequencies_index = 0
@@ -1264,7 +1275,7 @@ class readout(object):
             },
         }
 
-    def take_noise_set(self,fine_span = 100e3,stream_time= 60,full_rate_time = 1,average_time = 0.1,plot = True,retune = True,filename_suffix = "",downsampling=250):
+    def take_noise_set(self,fine_span = 100e3,stream_time= 60,full_rate_time = 1,average_time = 0.1,plot = True,retune = False,filename_suffix = "",downsampling=250):
         '''
         Take an iq sweep and stream data and save everything in a new subfolder
             <data_dir>/<folder_name>/<timestamp>_noise_set<filename_suffix>/
@@ -1348,6 +1359,159 @@ class readout(object):
         if plot:
             self.plot_iq_and_stream()
         return folder
+
+    def wait_for_temperature(self, controller, setpoint, tolerance, settle_time, timeout = 3600, poll_time = 10,
+                             name = "temperature"):
+        '''
+        Wait until controller.get_temp() stays within tolerance (K) of setpoint (K) for settle_time seconds.
+        Gives up after timeout seconds with a warning. Returns True if it settled.
+        '''
+        start = time.time()
+        in_tolerance_since = None
+        while True:
+            try:
+                temp = controller.get_temp()
+            except Exception as e:
+                print("could not read %s: %r" % (name, e))
+                temp = float("nan")
+            now = time.time()
+            if abs(temp - setpoint) <= tolerance:
+                if in_tolerance_since is None:
+                    in_tolerance_since = now
+                if now - in_tolerance_since >= settle_time:
+                    print("%s settled at %.4f K (setpoint %.4f K)" % (name, temp, setpoint))
+                    return True
+            else:
+                in_tolerance_since = None
+            if now - start > timeout:
+                print("Warning: %s did not settle within %d s: %.4f K, setpoint %.4f K; continuing"
+                      % (name, timeout, temp, setpoint))
+                return False
+            print("waiting for %s: %.4f K, setpoint %.4f K (%d s)" % (name, temp, setpoint, now - start))
+            time.sleep(poll_time)
+
+    def temp_noise_sweep(self, tone_powers = (0,), bath_temperatures = None, bb_temperatures = None,
+                         input_attenuation = None, output_attenuation = None, max_attenuation = 63,
+                         bath_tolerance = 0.002, bath_settle_time = 300,
+                         bb_tolerance = 0.1, bb_settle_time = 600, settle_timeout = 3600,
+                         sweep_name = "", retune = False, plot = False,
+                         wide_retune_span = 1e6, wide_retune_npts = 201, **noise_set_kwargs):
+        '''
+        Take a noise set (take_noise_set) at every combination of
+            tone_powers:       dB relative to the current tone power, e.g. [0, -3, -6]. Changes fastest.
+                               Lowering the tone power by x dB raises the input attenuation by x dB and lowers
+                               the output attenuation by x dB, so the power reaching the readout stays the same.
+            bath_temperatures: K, set on readout.bath_temperature_controller. None = leave the bath alone.
+            bb_temperatures:   K, set on readout.BB_temperature_controller. None = leave the blackbody alone. Slowest.
+        After each new temperature it waits until the temperature is within the tolerance of the setpoint for the
+        settle time (giving up and continuing after settle_timeout s). The heater is turned on for a controller
+        whose temperatures are given; setpoints are left at the last value at the end.
+        input_attenuation / output_attenuation: dB at tone power 0; default the attenuators' current settings.
+        The attenuations are restored at the end.
+        Everything is saved in <data_dir>/<folder_name>/<timestamp>_temp_noise_sweep<sweep_name>/, one noise set
+        folder per point (suffix e.g. _bb20.000K_bath0.150K_pwr-3.0dB), plus a sweep toml listing the points.
+        After every bath or blackbody temperature change the tones are retuned automatically (no window) on a
+        wide iq sweep of wide_retune_span Hz with wide_retune_npts points, at tone power 0; wide_retune_span = None
+        skips this.
+        retune: before each noise set, take a tuning iq sweep and retune the tones in the interactive window
+        (blocks until you close it). Default False.
+        plot: plot each noise set (blocks until the window is closed). Default False, so the sweep runs unattended.
+        noise_set_kwargs go to take_noise_set (stream_time, full_rate_time, fine_span, average_time, ...).
+        Returns the list of noise set folders.
+        '''
+        tone_powers = list(tone_powers)
+        bath_list = [None] if bath_temperatures is None else list(bath_temperatures)
+        bb_list = [None] if bb_temperatures is None else list(bb_temperatures)
+        if bath_temperatures is not None and self.bath_temperature_controller is None:
+            raise ValueError("bath_temperatures given but there is no bath_temperature_controller (bluefors_tc_ip)")
+        if bb_temperatures is not None and self.BB_temperature_controller is None:
+            raise ValueError("bb_temperatures given but there is no BB_temperature_controller (cryocon_address)")
+
+        # check every attenuation is possible before starting
+        if input_attenuation is None:
+            input_attenuation = self.input_attenuator.get_attenuation()
+        if output_attenuation is None:
+            output_attenuation = self.output_attenuator.get_attenuation()
+        for power in tone_powers:
+            for name, attn in (("input", input_attenuation - power), ("output", output_attenuation + power)):
+                if not 0 <= attn <= max_attenuation:
+                    raise ValueError("tone power %g dB needs %s attenuation %g dB, outside 0 to %g dB "
+                                     "(starting from input %g dB, output %g dB)" %
+                                     (power, name, attn, max_attenuation, input_attenuation, output_attenuation))
+        n_points = len(tone_powers)*len(bath_list)*len(bb_list)
+        print("temp_noise_sweep: %d tone powers x %d bath x %d blackbody = %d noise sets" %
+              (len(tone_powers), len(bath_list), len(bb_list), n_points))
+
+        timestr = time.strftime("%Y%m%d_%H%M%S")
+        original_folder_name = self.folder_name
+        sweep_folder_name = os.path.join(original_folder_name, timestr + "_temp_noise_sweep" + sweep_name)
+        folders = []
+        points = []
+        n = 0
+        try:
+            self.folder_name = sweep_folder_name
+            for bb_temp in bb_list:
+                if bb_temp is not None:
+                    print("setting blackbody to %g K" % bb_temp)
+                    self.BB_temperature_controller.set_temp(bb_temp)
+                    self.BB_temperature_controller.turn_heater_on()
+                    self.wait_for_temperature(self.BB_temperature_controller, bb_temp, bb_tolerance,
+                                              bb_settle_time, settle_timeout, name = "blackbody")
+                for bath_temp in bath_list:
+                    if bath_temp is not None:
+                        print("setting bath to %g K" % bath_temp)
+                        self.bath_temperature_controller.set_temp(bath_temp)
+                        self.bath_temperature_controller.turn_heater_on()
+                        self.wait_for_temperature(self.bath_temperature_controller, bath_temp, bath_tolerance,
+                                                  bath_settle_time, settle_timeout, name = "bath")
+                    if (bath_temp is not None or bb_temp is not None) and wide_retune_span:
+                        # the resonances move with temperature: find them again on a wide sweep at tone power 0
+                        print("retuning on a %g kHz wide iq sweep" % (wide_retune_span/1e3))
+                        self.input_attenuator.set_attenuation(input_attenuation)
+                        self.output_attenuator.set_attenuation(output_attenuation)
+                        self.iq_sweep(wide_retune_span, npts = wide_retune_npts, plot = False)
+                        self.retune_resonators(interactive = False,find_min = True)
+                    for power in tone_powers:
+                        n += 1
+                        self.input_attenuator.set_attenuation(input_attenuation - power)
+                        self.output_attenuator.set_attenuation(output_attenuation + power)
+                        suffix = ""
+                        if bb_temp is not None:
+                            suffix += "_bb%.3fK" % bb_temp
+                        if bath_temp is not None:
+                            suffix += "_bath%.3fK" % bath_temp
+                        suffix += "_pwr%.1fdB" % power
+                        print("\n[%d/%d] blackbody %s, bath %s, tone power %+g dB (input %g dB, output %g dB)" %
+                              (n, n_points, bb_temp, bath_temp, power, input_attenuation - power,
+                               output_attenuation + power))
+                        folder = self.take_noise_set(filename_suffix = suffix, retune = retune, plot = plot,
+                                                     **noise_set_kwargs)
+                        folders.append(folder)
+                        points.append((bb_temp, bath_temp, power, os.path.basename(folder)))
+        finally:
+            self.folder_name = original_folder_name
+            self.input_attenuator.set_attenuation(input_attenuation)
+            self.output_attenuator.set_attenuation(output_attenuation)
+            # list of what was taken (also after an interruption)
+            sweep_dir = os.path.join(self.data_dir, sweep_folder_name)
+            if points:
+                data_io.write_metadata_toml(os.path.join(sweep_dir, timestr + "_temp_noise_sweep" + sweep_name + ".toml"), {
+                    "temp_noise_sweep": {
+                        "tone_powers_dB": tone_powers,
+                        "bath_temperatures_K": [] if bath_temperatures is None else list(bath_temperatures),
+                        "bb_temperatures_K": [] if bb_temperatures is None else list(bb_temperatures),
+                        "input_attenuation_at_0dB": input_attenuation,
+                        "output_attenuation_at_0dB": output_attenuation,
+                        "points_planned": n_points,
+                        "points_taken": len(points),
+                        "wide_retune_span_Hz": wide_retune_span if wide_retune_span else 0,
+                        "interactive_retune": retune},
+                    "points": {
+                        "bb_temperature_K": [p[0] if p[0] is not None else float("nan") for p in points],
+                        "bath_temperature_K": [p[1] if p[1] is not None else float("nan") for p in points],
+                        "tone_power_dB": [p[2] for p in points],
+                        "noise_set": [p[3] for p in points]}})
+        return folders
         
 
     def save_noise_set_filenames(self,filenames,filename_suffix): # AnV
