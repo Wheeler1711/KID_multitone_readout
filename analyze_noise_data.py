@@ -95,7 +95,7 @@ def analyze_noise_set(folder):
         cal_dict = am.calibrate_multi(iq_sweep_freqs, iq_sweep_data, stream_frequencies, z,
                                       plot_period = max(1, z.shape[0]//1000), skip_beginning = skip_beginning,
                                       sample_rate = sample_rate, outfile_dir = outfile_prefix,
-                                      n_comp_PCA = n_comp_PCA, rotation_mode = 2, tau = tau, plot = True, ref = ttl)
+                                      n_comp_PCA = n_comp_PCA, rotation_mode = 1, tau = tau, plot = True, ref = ttl)
         psd_dict = am.noise_multi(cal_dict, Sxx_ylims = Sxx_ylims, n_comp_PCA = n_comp_PCA,
                                   outfile_dir = outfile_prefix)
         results[name] = (cal_dict, psd_dict)
